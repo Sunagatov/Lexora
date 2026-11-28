@@ -9,9 +9,6 @@
 .offline-dialog p { font-size: 14px; line-height: 1.5; }
 .offline-dialog-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .offline-dialog button:disabled { opacity: .55; cursor: wait; }
-.offline-note { opacity: .75; }
-.offline-error { color: #ff9b9b; }
-.offline-status { flex-shrink: 0; border: 1px solid var(--accent); border-radius: 7px; background: var(--accent-light); color: var(--text); font: inherit; font-size: 11px; white-space: nowrap; padding: 4px 6px; cursor: pointer; }
 :root .word-card.swipe-dragging.swipe-strong { background: #0c6848; border-color: #44dda1; }
 :root .word-card.swipe-dragging.swipe-parked { background: #424d60; border-color: #bac5d6; }
 .word-card.swipe-dragging { transform: translateX(var(--swipe-x)) rotate(var(--swipe-angle)); transition: none; z-index: 2; opacity: 1; }

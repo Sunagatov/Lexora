@@ -6,6 +6,7 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 import {AppHeader} from '@/app/layout/AppHeader'
 import {routes} from '@/app/routes'
 import * as authApi from '@/features/auth/api/authApi'
+import * as offline from '@/features/offline/offline'
 
 vi.mock('@/features/auth/api/authApi')
 
@@ -68,6 +69,19 @@ describe('AppHeader personal area', () => {
     expect(navigate).toHaveBeenCalledWith('/topics/travel?search=train&page=2', {
       state: {custom: 'kept', learningLanguage: 'en', wordListScrollTop: 480},
     })
+  })
+
+  it.each([
+    {offline: false, pending: 1},
+    {offline: true, pending: 0},
+    {offline: false, pending: 0, refreshPending: true},
+  ])('keeps sync controls out of the header for %j', state => {
+    const current = offline.offlineStatus()
+    vi.spyOn(offline, 'offlineStatus').mockReturnValue({...current, ...state, saved: true})
+
+    renderHeader(new QueryClient(), [routes.home])
+
+    expect(screen.queryByRole('button', {name: /offline details/i})).toBeNull()
   })
 
   it('uses the hamburger instead of a duplicate account button on study routes', () => {
