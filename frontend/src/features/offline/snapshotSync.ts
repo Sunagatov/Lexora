@@ -2,6 +2,10 @@ import {ApiError} from '@/shared/api/apiError'
 import {networkRequest} from '@/shared/api/http'
 import type {Change, Replica, Snapshot, SnapshotDelta} from './types'
 
+export function fetchCatalogEpoch() {
+  return networkRequest<{epoch: string | null}>('/api/offline/identity', {signal: AbortSignal.timeout(15_000)})
+}
+
 export function fetchSnapshot() {
   return networkRequest<Snapshot>('/api/offline/snapshot?include_revisions=true&include_cursor=true', {
     headers: {'X-Lexora-All-Languages': 'true'},
@@ -69,20 +73,56 @@ export async function fetchSnapshotUpdate(replica: Replica): Promise<Snapshot | 
 
 export function applySnapshotUpdate(replica: Replica, update: Snapshot | SnapshotDelta): Replica {
   if (update.version !== 1) throw new Error('Update Lexora before syncing the saved library.')
-  const savedAt = new Date().toISOString()
-  const syncState = {cursor: update.cursor, forceWordIds: undefined, forceTopicIds: undefined, savedAt}
-  if (!('removed_word_ids' in update)) {
-    return {...replica, ...update, ...syncState, revisions: update.revisions}
+  const epoch = replica.catalogEpoch ?? replica.cursor?.epoch
+  const newEpoch = update.cursor?.epoch
+  if (replica.changes.length && epoch && newEpoch && epoch !== newEpoch) {
+    throw new Error('The server library changed. Export your saved edits before replacing this copy.')
   }
-  const words = applyDelta(replica.words, update.words, update.removed_word_ids)
-  const topics = applyDelta(replica.topics, update.topics, update.removed_topic_ids)
+  const savedAt = new Date().toISOString()
+  const syncState = {cursor: update.cursor, catalogEpoch: newEpoch ?? epoch, forceWordIds: undefined, forceTopicIds: undefined, savedAt}
+  const delta = 'removed_word_ids' in update
+  const words = delta ? applyDelta(replica.words, update.words, update.removed_word_ids) : update.words
+  const topics = delta ? applyDelta(replica.topics, update.topics, update.removed_topic_ids) : update.topics
   let revisions: Replica['revisions']
-  if (!update.cursor && replica.revisions && update.revisions) {
+  if (!delta) revisions = update.revisions
+  else if (!update.cursor && replica.revisions && update.revisions) {
     const wordHashes = {...replica.revisions.word_hashes, ...update.revisions.word_hashes}
     const topicHashes = {...replica.revisions.topic_hashes, ...update.revisions.topic_hashes}
     for (const id of update.removed_word_ids) delete wordHashes[id]
     for (const id of update.removed_topic_ids) delete topicHashes[id]
     revisions = {version: 1, word_hashes: wordHashes, topic_hashes: topicHashes}
   }
-  return {...replica, words, topics, ...syncState, public_config: update.public_config, revisions}
+  if (epoch && newEpoch && epoch !== newEpoch) {
+    return {...replica, words, topics, ...syncState, public_config: update.public_config, revisions,
+      wordAliases: undefined, topicAliases: undefined, mix: undefined, mixes: undefined, mixReviewedAt: undefined}
+  }
+  if (!replica.changes.length) return {...replica, words, topics, ...syncState, public_config: update.public_config, revisions}
+
+  const protectedWords = new Set<number>(), protectedTopics = new Set<number>()
+  for (const change of replica.changes) {
+    (change.entity === 'word' ? protectedWords : protectedTopics).add(change.entity_id)
+    change.affected_words.forEach(word => protectedWords.add(word.id))
+  }
+  // Preserve local relationships of outstanding edits when a parent is absent remotely.
+  const availableTopics = new Set(topics.map(topic => topic.id))
+  const localWords = replica.words.filter(word => protectedWords.has(word.id))
+  for (const word of localWords) for (const id of word.topic_ids) {
+    if (!availableTopics.has(id)) protectedTopics.add(id)
+  }
+  const localTopicsById = new Map(replica.topics.map(topic => [topic.id, topic]))
+  for (const id of protectedTopics) {
+    const parent = localTopicsById.get(id)?.parent_topic_id
+    if (parent != null && !availableTopics.has(parent)) protectedTopics.add(parent)
+  }
+  const localTopics = replica.topics.filter(topic => protectedTopics.has(topic.id))
+  const mergedWords = words === replica.words ? words : applyDelta(words, localWords, [])
+  const mergedTopics = topics === replica.topics ? topics : applyDelta(topics, localTopics, [])
+  const pendingState: Replica = {...replica, words: mergedWords, topics: mergedTopics, ...syncState, public_config: update.public_config, revisions}
+  for (const change of replica.changes) refreshAcceptedEdit(pendingState, change, change.entity_id)
+  if (pendingState.cursor) {
+    pendingState.forceTopicIds = [...new Set([...(pendingState.forceTopicIds ?? []), ...[...protectedTopics].filter(id => id > 0)])]
+  } else if (revisions) {
+    for (const id of protectedTopics) if (id > 0) revisions.topic_hashes[id] = ''
+  }
+  return pendingState
 }

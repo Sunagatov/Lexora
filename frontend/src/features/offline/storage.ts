@@ -5,6 +5,7 @@ const DATABASE = 'lexora-offline-v1'
 const MIX_PROGRESS = 'mix-progress'
 export const RECALL_HISTORY_KEY = 'recall-history-v1'
 const RECALL_RESTORE_PAUSED = 'recall-restore-paused'
+const CATALOG_EPOCH = 'catalog-epoch'
 type MixProgress = {completed: number; total: number}
 type MixProgressByLanguage = Record<string, MixProgress>
 let database: Promise<IDBDatabase> | undefined
@@ -66,6 +67,11 @@ export function initializeMixProgress(replica: Replica) {
     entry.onsuccess = () => {
       if (entry.result === undefined) store.put(mixProgress(replica), MIX_PROGRESS)
     }
+    const epoch = replica.catalogEpoch ?? replica.cursor?.epoch
+    if (epoch) {
+      const existing = store.get(CATALOG_EPOCH)
+      existing.onsuccess = () => { if (existing.result === undefined) store.put(epoch, CATALOG_EPOCH) }
+    }
   })
 }
 
@@ -92,19 +98,28 @@ export function writeReplica(replica?: Replica, restoredRecall?: RecallAttempt[]
     }
     store.delete('mix-state')
     store.delete('sync-state')
+    const epoch = replica?.catalogEpoch ?? replica?.cursor?.epoch
+    if (epoch) store.put(epoch, CATALOG_EPOCH)
+    else store.delete(CATALOG_EPOCH)
     if (replica?.restorePaused) store.put(true, RECALL_RESTORE_PAUSED)
-    else if (replica) store.delete(RECALL_RESTORE_PAUSED)
+    else store.delete(RECALL_RESTORE_PAUSED)
     if (restoredRecall?.length) {
       const request = store.get(RECALL_HISTORY_KEY)
-      request.onsuccess = () => store.put(mergeRestoredRecall(request.result ?? [], restoredRecall), RECALL_HISTORY_KEY)
+      request.onsuccess = () => store.put(mergeRestoredRecall(request.result ?? [],
+        restoredRecall.map(attempt => ({...attempt, catalogEpoch: attempt.catalogEpoch ?? epoch}))), RECALL_HISTORY_KEY)
     }
   })
 }
 
 export function writeSyncState(replica: Replica): Promise<void> {
-  const {changes, cursor, forceWordIds, forceTopicIds, revisions, revision, savedAt, public_config, blockedChanges, refreshPending} = replica
-  return updateData(store => store.put({changes, cursor, forceWordIds, forceTopicIds, revisions, revision,
-    savedAt, public_config, blockedChanges, refreshPending}, 'sync-state'))
+  const {changes, cursor, catalogEpoch, forceWordIds, forceTopicIds, revisions, revision, savedAt, public_config, blockedChanges, refreshPending} = replica
+  return updateData(store => {
+    store.put({changes, cursor, catalogEpoch, forceWordIds, forceTopicIds, revisions, revision,
+      savedAt, public_config, blockedChanges, refreshPending}, 'sync-state')
+    const epoch = catalogEpoch ?? cursor?.epoch
+    if (epoch) store.put(epoch, CATALOG_EPOCH)
+    else store.delete(CATALOG_EPOCH)
+  })
 }
 
 // Review-only writes leave the library and its sync revision intact.
@@ -126,8 +141,24 @@ export async function readOfflineValue<T>(key: string): Promise<T | undefined> {
   })
 }
 
-export function appendOfflineValue<T>(key: string, value: T, exists: (item: T) => boolean) {
-  return mutateOfflineValue<T>(key, items => items.some(exists) ? items : [...items, value])
+export async function appendRecallOutcome(value: RecallAttempt, exists: (item: RecallAttempt) => boolean) {
+  let paused = false
+  await updateData(store => {
+    const hold = store.get(RECALL_RESTORE_PAUSED)
+    hold.onsuccess = () => {
+      paused = hold.result === true
+      if (paused) return
+      const epoch = store.get(CATALOG_EPOCH)
+      epoch.onsuccess = () => {
+        const request = store.get(RECALL_HISTORY_KEY)
+        request.onsuccess = () => {
+          const attempts: RecallAttempt[] = request.result ?? []
+          if (!attempts.some(exists)) store.put([...attempts, {...value, catalogEpoch: epoch.result}], RECALL_HISTORY_KEY)
+        }
+      }
+    }
+  })
+  if (paused) throw new Error('Resume the restored library before recording recall.')
 }
 
 export function mutateOfflineValue<T>(key: string, update: (items: T[]) => T[]) {
@@ -150,13 +181,15 @@ export function deleteOfflineValue(key: string) {
 
 export async function readRecallUploadState() {
   const db = await open()
-  return new Promise<{attempts: RecallAttempt[]; paused: boolean; hasReplica: boolean}>((resolve, reject) => {
+  return new Promise<{attempts: RecallAttempt[]; paused: boolean; hasReplica: boolean; catalogEpoch?: string}>((resolve, reject) => {
     const tx = db.transaction('data', 'readonly')
     const store = tx.objectStore('data')
     const attempts = store.get(RECALL_HISTORY_KEY)
     const paused = store.get(RECALL_RESTORE_PAUSED)
     const replica = store.getKey('replica')
-    tx.oncomplete = () => resolve({attempts: attempts.result ?? [], paused: paused.result === true, hasReplica: !!replica.result})
+    const epoch = store.get(CATALOG_EPOCH)
+    tx.oncomplete = () => resolve({attempts: attempts.result ?? [], paused: paused.result === true,
+      hasReplica: !!replica.result, catalogEpoch: epoch.result})
     tx.onabort = () => reject(tx.error ?? new Error('Could not read recall sync state.'))
   })
 }

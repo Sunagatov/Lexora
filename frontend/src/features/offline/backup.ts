@@ -3,7 +3,7 @@ import {LEARNING_LANGUAGES} from '@/features/languages/api'
 import type {RecallAttempt} from '@/features/stats/model/recallHistory'
 import type {Change, OfflineBackup, OfflineTopic, OfflineWord, Replica} from './types'
 
-const MAX_BACKUP_BYTES = 128 * 1024 * 1024
+export const MAX_BACKUP_BYTES = 128 * 1024 * 1024
 const unsafeKeys = ['__proto__', 'constructor', 'prototype']
 const wordLists = ['translation_entries', 'example_entries', 'synonym_entries', 'antonym_entries', 'collocation_entries']
 const wordText = [
@@ -12,7 +12,7 @@ const wordText = [
   'pattern', 'notes',
 ]
 const verbFields = ['past_simple', 'past_participle', 'present_participle', 'third_person']
-const changeFields = new Set(['id', 'occurred_at', 'entity', 'action', 'entity_id', 'data', 'before', 'affected_words'])
+const changeFields = new Set(['id', 'occurred_at', 'entity', 'action', 'entity_id', 'data', 'before', 'affected_words', 'topicDelta', 'unsentDelete'])
 
 function record(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value)
@@ -105,6 +105,10 @@ function change(value: unknown): value is Change {
     && (value.action === 'create' ? value.entity_id < 0 : value.before.id === value.entity_id)
     && Array.isArray(value.affected_words) && value.affected_words.every(word)
     && distinct(value.affected_words.map((entry) => entry.id))
+    && (value.unsentDelete === undefined || (value.entity === 'word' && value.action === 'delete' && typeof value.unsentDelete === 'boolean'))
+    && (value.topicDelta === undefined || (value.entity === 'word' && value.action === 'update' && record(value.topicDelta)
+      && Array.isArray(value.topicDelta.add) && value.topicDelta.add.every(id)
+      && Array.isArray(value.topicDelta.remove) && value.topicDelta.remove.every(id)))
 }
 
 function mix(value: unknown): value is StudyQueue {
@@ -152,7 +156,12 @@ function pendingRecall(value: unknown): value is RecallAttempt & {id: string} {
   return record(value) && typeof value.id === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value.id) &&
     id(value.wordId) && value.wordId > 0 && date(value.occurredAt) && /(?:Z|[+-]\d{2}:\d{2})$/i.test(value.occurredAt) &&
     typeof value.recalled === 'boolean' && !value.uploaded && LEARNING_LANGUAGES.some(item => item.code === value.language) &&
-    (value.translationLanguage === 'en' || value.translationLanguage === 'ru')
+    (value.translationLanguage === 'en' || value.translationLanguage === 'ru') &&
+    (value.catalogEpoch === undefined || catalogIdentity(value.catalogEpoch))
+}
+
+function catalogIdentity(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-f0-9]{32}$/.test(value)
 }
 
 export async function parseOfflineBackup(file: File): Promise<OfflineBackup> {
@@ -168,7 +177,12 @@ export async function parseOfflineBackup(file: File): Promise<OfflineBackup> {
     || !Array.isArray(value.words) || !Array.isArray(value.topics) || !Array.isArray(value.changes)) {
     throw new Error('Choose a version 1 offline backup exported from Lexora.')
   }
-  const {words, topics, changes, nextId, savedAt, public_config, wordAliases, topicAliases, mix: legacyMix, mixes, mixReviewedAt, recallAttempts} = value
+  const {words, topics, changes, nextId, savedAt, public_config, wordAliases, topicAliases, mix: legacyMix, mixes, mixReviewedAt, recallAttempts, catalogEpoch} = value
+  if (catalogEpoch !== undefined && !catalogIdentity(catalogEpoch)) {
+    throw new Error('The backup contains an invalid library identity.')
+  }
+  const priorEpoch = record(value.cursor) && value.cursor.version === 1 && catalogIdentity(value.cursor.epoch)
+    ? value.cursor.epoch : undefined
   if (!words.every(word) || !topics.every(topic) || !distinct(words.map((entry) => entry.id))
     || !distinct(topics.map((entry) => entry.id)) || !topicTree(topics)) {
     throw new Error('The backup contains invalid words or topics.')
@@ -204,10 +218,15 @@ export async function parseOfflineBackup(file: File): Promise<OfflineBackup> {
 
   return {
     // Re-establish local storage and server revision metadata when the owner restores the backup.
-    version: 1, savedAt, nextId, words, topics, changes, wordAliases, topicAliases, mix: legacyMix,
+    version: 1, savedAt, nextId, words, topics, catalogEpoch: catalogEpoch ?? priorEpoch,
+    changes: changes.map(item => {
+      const restored = {...item}
+      delete restored.unsentDelete
+      return restored
+    }), wordAliases, topicAliases, mix: legacyMix,
     mixes: mixes as Replica['mixes'], mixReviewedAt: mixReviewedAt as Replica['mixReviewedAt'],
     public_config: public_config as Replica['public_config'],
-    recallAttempts: recallAttempts?.map(({id, wordId, occurredAt, recalled, language, translationLanguage}) =>
-      ({id: id.toLowerCase(), wordId, occurredAt, recalled, language, translationLanguage})),
+    recallAttempts: recallAttempts?.map(({id, wordId, occurredAt, recalled, language, translationLanguage, catalogEpoch}) =>
+      ({id: id.toLowerCase(), wordId, occurredAt, recalled, language, translationLanguage, ...(catalogEpoch ? {catalogEpoch} : {})})),
   }
 }

@@ -38,6 +38,13 @@ it('round-trips unsent recall answers while clearing a device-specific rejection
     .rejects.toThrow('invalid recall attempts')
 })
 
+it('can verify the library of a previous cursor-aware backup', async () => {
+  const epoch = 'a'.repeat(32)
+  const restored = await parseOfflineBackup(backup({...exportedReplica(), cursor: {version: 1, epoch, revision: '10'}}))
+  expect(restored.catalogEpoch).toBe(epoch)
+  expect(restored).not.toHaveProperty('cursor')
+})
+
 it('keeps legacy Daily Mix progress and aliases when rebuilding replica metadata', async () => {
   const original = exportedReplica()
   original.nextId = -5

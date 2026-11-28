@@ -1,28 +1,35 @@
 import {afterEach, beforeEach, expect, it, vi} from 'vitest'
 import {
   clearRecallHistory,
+  discardFailedRecallAttempt,
   exportPendingRecallAttempts,
+  failedRecallAttempts,
+  loadDueRecallWords,
   loadRecallHistory,
   pendingRecallCount,
   readRecallHistory,
   refreshRecallSyncStatus,
   recallSyncStatus,
+  saveRecallAttempt,
   subscribeRecallSync,
+  summarizeRecallHistory,
   syncRecallAttempts,
   type RecallAttempt,
 } from '@/features/stats/model/recallHistory'
 import {ApiError, networkRequest} from '@/shared/api/http'
 import {CSRF_TOKEN_STORAGE_KEY} from '@/shared/auth/storage'
-import {mergeRestoredRecall} from '@/features/offline/storage'
+import {mergeRestoredRecall, readReplica} from '@/features/offline/storage'
+import type {Replica} from '@/features/offline/types'
 
-const store = vi.hoisted(() => ({attempts: [] as RecallAttempt[], paused: false}))
+const store = vi.hoisted(() => ({attempts: [] as RecallAttempt[], paused: false, catalogEpoch: undefined as string | undefined}))
 vi.mock('@/features/offline/storage', async importOriginal => ({
   ...await importOriginal<typeof import('@/features/offline/storage')>(),
-  appendOfflineValue: async (_: string, row: RecallAttempt, exists: (item: RecallAttempt) => boolean) => {
+  appendRecallOutcome: async (row: RecallAttempt, exists: (item: RecallAttempt) => boolean) => {
+    if (store.paused) throw new Error('Resume the restored library before recording recall.')
     if (!store.attempts.some(exists)) store.attempts = [...store.attempts, row]
   },
   readOfflineValue: async () => store.attempts,
-  readRecallUploadState: async () => ({attempts: store.attempts, paused: store.paused, hasReplica: true}),
+  readRecallUploadState: async () => ({attempts: store.attempts, paused: store.paused, hasReplica: true, catalogEpoch: store.catalogEpoch}),
   mutateOfflineValue: async (_: string, update: (rows: RecallAttempt[]) => RecallAttempt[]) => {
     store.attempts = update(store.attempts)
   },
@@ -36,7 +43,7 @@ vi.mock('@/shared/api/http', async importOriginal => ({
 function attempt(number: number, fields: Partial<RecallAttempt> = {}): RecallAttempt {
   return {
     id: `95c75fa6-bb71-4aea-8b8c-${String(number).padStart(12, '0')}`,
-    wordId: number, recalled: true, occurredAt: '2026-11-28T17:00:00Z', language: 'en', translationLanguage: 'ru',
+    wordId: number, recalled: true, occurredAt: '2025-11-28T17:00:00Z', language: 'en', translationLanguage: 'ru',
     ...fields,
   }
 }
@@ -52,10 +59,12 @@ async function mergePendingRecallAttempts(rows: RecallAttempt[]) {
 
 beforeEach(async () => {
   store.paused = false
+  store.catalogEpoch = undefined
   vi.stubGlobal('indexedDB', {})
   vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
   localStorage.setItem(CSRF_TOKEN_STORAGE_KEY, 'test')
   vi.mocked(networkRequest).mockReset()
+  vi.mocked(readReplica).mockReset()
   await clearRecallHistory()
 })
 
@@ -69,6 +78,20 @@ it('keeps restored recall attempts local even on manual retry until the backup i
   vi.mocked(networkRequest).mockResolvedValueOnce({accepted_ids: [attempt(1).id], discarded_ids: []})
   await syncRecallAttempts()
   expect(recallSyncStatus().pending).toBe(0)
+})
+
+it('blocks recording recall for a restored library pending verification', async () => {
+  vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+  const existing = attempt(1), next = attempt(2)
+  store.attempts = [existing]
+  store.paused = true
+
+  await expect(saveRecallAttempt(next)).rejects.toThrow('Resume the restored library before recording recall')
+  expect(await readRecallHistory()).toEqual([existing])
+
+  store.paused = false
+  await saveRecallAttempt(next)
+  expect(await readRecallHistory()).toEqual([existing, next])
 })
 
 afterEach(() => {
@@ -103,7 +126,9 @@ it('isolates permanent validation failures and retries quarantined outcomes only
   vi.mocked(networkRequest).mockImplementation(async <T>(_path: string, init?: RequestInit) => {
     const ids = sentIds(init)
     if (reject && ids.includes(conflict.id!)) throw new ApiError(409, 'A recall attempt ID was reused')
-    if (reject && ids.includes(rejected.id!)) throw new ApiError(422, 'Invalid attempt')
+    if (reject && ids.includes(rejected.id!)) {
+      throw new ApiError(422, 'Invalid attempt', {code: 'recall_timestamp_ahead'})
+    }
     return {accepted_ids: ids, discarded_ids: []} as T
   })
 
@@ -111,7 +136,10 @@ it('isolates permanent validation failures and retries quarantined outcomes only
   expect(recallSyncStatus()).toMatchObject({pending: 0, failed: 2, busy: false, error: expect.any(String)})
   expect(await pendingRecallCount()).toBe(2)
   expect((await exportPendingRecallAttempts()).map(row => row.id)).toEqual([conflict.id, rejected.id])
-  expect((await exportPendingRecallAttempts()).every(row => row.syncError)).toBe(true)
+  expect((await exportPendingRecallAttempts()).map(row => row.syncError)).toEqual([
+    'A recall attempt conflicts with one on the server.',
+    'The recall attempt was more than five minutes ahead of the server.',
+  ])
   const calls = vi.mocked(networkRequest).mock.calls.length
   await syncRecallAttempts()
   expect(vi.mocked(networkRequest)).toHaveBeenCalledTimes(calls)
@@ -122,7 +150,32 @@ it('isolates permanent validation failures and retries quarantined outcomes only
   expect(recallSyncStatus()).toEqual({pending: 0, failed: 0, busy: false, error: undefined})
 })
 
-it('preserves unsent IDs in backups and does not replace a rejected local outcome during history reads', async () => {
+it('quarantines a whole mismatched catalog cohort and uploads bound and legacy cohorts separately', async () => {
+  const first = attempt(1, {catalogEpoch: 'old'}), second = attempt(2, {catalogEpoch: 'old'})
+  const current = attempt(3, {catalogEpoch: 'current'}), legacy = attempt(4)
+  await mergePendingRecallAttempts([first, current, second, legacy])
+  const sent: Array<[string | null, string[]]> = []
+  vi.mocked(networkRequest).mockImplementation(async <T>(_path: string, init?: RequestInit) => {
+    const catalog = new Headers(init?.headers).get('X-Lexora-Catalog-Epoch')
+    const ids = sentIds(init)
+    sent.push([catalog, ids])
+    if (catalog === 'old') throw new ApiError(409, 'Catalog changed', {code: 'offline_catalog_mismatch'})
+    return {accepted_ids: ids, discarded_ids: []} as T
+  })
+
+  await syncRecallAttempts()
+  expect(sent).toEqual([['old', [first.id, second.id]], ['current', [current.id]], [null, [legacy.id]]])
+  expect(await exportPendingRecallAttempts()).toEqual([
+    {...first, syncError: expect.stringMatching(/different Lexora library/)},
+    {...second, syncError: expect.stringMatching(/different Lexora library/)},
+  ])
+  expect(await readRecallHistory()).toContainEqual({...current, uploaded: true})
+  expect(recallSyncStatus()).toMatchObject({pending: 0, failed: 2, busy: false})
+  await syncRecallAttempts()
+  expect(sent).toHaveLength(3)
+})
+
+it('preserves genuine history alongside a conflicting local outcome until the failed attempt is discarded', async () => {
   const kept = attempt(1, {syncError: 'Recall ID conflict'}), acknowledged = attempt(2, {uploaded: true})
   const legacy = attempt(3, {id: undefined})
   await mergePendingRecallAttempts([kept, acknowledged, legacy, kept])
@@ -136,9 +189,19 @@ it('preserves unsent IDs in backups and does not replace a rejected local outcom
     id: kept.id, word_id: kept.wordId, recalled: false, occurred_at: kept.occurredAt,
     language: kept.language, translation_language: kept.translationLanguage,
   }]})
-  await loadRecallHistory('en', 'ru')
+  const history = await loadRecallHistory('en', 'ru')
+  expect(history).toContainEqual({...kept, recalled: false, uploaded: true, syncError: undefined})
+  expect(summarizeRecallHistory(history, 'en', 'ru')).toMatchObject({attempts: 2, recalled: 1})
   expect(await exportPendingRecallAttempts()).toEqual(copied)
   expect(recallSyncStatus()).toMatchObject({pending: 1, failed: 1, busy: false})
+  expect(await failedRecallAttempts()).toEqual([kept])
+
+  await discardFailedRecallAttempt(copied[1].id!)
+  expect(await exportPendingRecallAttempts()).toEqual(copied)
+  await discardFailedRecallAttempt(kept.id!)
+  expect(await failedRecallAttempts()).toEqual([])
+  expect(await exportPendingRecallAttempts()).toEqual([copied[1]])
+  expect(await readRecallHistory()).toContainEqual({...kept, recalled: false, uploaded: true, syncError: undefined})
 })
 
 it('clears a temporary failure if history confirms that the server accepted the same outcome', async () => {
@@ -149,10 +212,98 @@ it('clears a temporary failure if history confirms that the server accepted the 
   expect(recallSyncStatus().error).toBeTruthy()
 
   vi.mocked(networkRequest).mockResolvedValueOnce({attempts: [{
-    id: pending.id, word_id: pending.wordId, recalled: pending.recalled, occurred_at: '2026-11-28T20:00:00+03:00',
+    id: pending.id, word_id: pending.wordId, recalled: pending.recalled, occurred_at: '2025-11-28T20:00:00+03:00',
     language: pending.language, translation_language: pending.translationLanguage,
   }]})
   await loadRecallHistory('en', 'ru')
   expect(await pendingRecallCount()).toBe(0)
   expect(recallSyncStatus()).toEqual({pending: 0, failed: 0, busy: false, error: undefined})
+})
+
+it('keeps an old-catalog attempt pending on an identical server outcome and preserves current epoch metadata', async () => {
+  const stale = attempt(1, {catalogEpoch: 'old'}), current = attempt(2, {catalogEpoch: 'current'})
+  store.attempts = [stale, current]
+  store.catalogEpoch = 'current'
+  vi.mocked(networkRequest).mockResolvedValueOnce({attempts: [stale, current].map(row => ({
+    id: row.id, word_id: row.wordId, recalled: row.recalled, occurred_at: row.occurredAt,
+    language: row.language, translation_language: row.translationLanguage,
+  }))})
+
+  const history = await loadRecallHistory('en', 'ru')
+  expect(await exportPendingRecallAttempts()).toEqual([stale])
+  expect(history).toContainEqual({...current, uploaded: true})
+  expect(history).not.toContainEqual(stale)
+  expect(summarizeRecallHistory(history, 'en', 'ru')).toMatchObject({attempts: 2, recalled: 2})
+})
+
+it('never treats a catalog-rejected outcome as accepted by unbound history', async () => {
+  const rejected = attempt(1, {catalogEpoch: 'old', syncError: 'This recall attempt belongs to a different Lexora library.'})
+  store.attempts = [rejected]
+  vi.mocked(networkRequest).mockResolvedValueOnce({attempts: [{
+    id: rejected.id, word_id: rejected.wordId, recalled: rejected.recalled, occurred_at: rejected.occurredAt,
+    language: rejected.language, translation_language: rejected.translationLanguage,
+  }]})
+
+  const history = await loadRecallHistory('en', 'ru')
+  expect(await failedRecallAttempts()).toEqual([rejected])
+  expect(summarizeRecallHistory(history, 'en', 'ru')).toMatchObject({attempts: 1, recalled: 1})
+})
+
+it('ignores rejected and future attempts for recall metrics and offline due practice', async () => {
+  vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+  const recent = new Date(Date.now() - 1_000).toISOString()
+  const future = new Date(Date.now() + 60_000).toISOString()
+  const rejected = attempt(1, {syncError: 'Rejected', occurredAt: recent})
+  const valid = attempt(2, {occurredAt: recent})
+  const ahead = attempt(3, {occurredAt: future, uploaded: true})
+  const stale = attempt(4, {catalogEpoch: 'old', occurredAt: recent})
+  store.attempts = [rejected, valid, ahead, stale]
+  store.catalogEpoch = 'current'
+  vi.mocked(readReplica).mockResolvedValue({
+    catalogEpoch: 'current',
+    words: [1, 2, 3, 4].map(id => ({id, term: `Word ${id}`, knowledge_level: 1, is_active: true,
+      translation_entries: ['перевод'], language: 'en'})),
+  } as Replica)
+
+  const history = await loadRecallHistory('en', 'ru')
+  expect(summarizeRecallHistory(history, 'en', 'ru')).toMatchObject({attempts: 1, recalled: 1})
+  const words = await loadDueRecallWords('en', 'ru', new AbortController().signal)
+  expect(words.map(word => word.id)).toEqual([1, 3, 4])
+})
+
+it('removes scoped purges but preserves pending, other-language, and concurrently confirmed attempts', async () => {
+  const purged = attempt(1, {uploaded: true}), posting = attempt(2)
+  const otherTarget = attempt(3, {translationLanguage: 'en', uploaded: true})
+  const quarantined = attempt(4, {syncError: 'Rejected'})
+  store.attempts = [purged, posting, otherTarget, quarantined]
+  let finishGet!: (value: {attempts: never[]}) => void
+  const response = new Promise<{attempts: never[]}>(resolve => { finishGet = resolve })
+  vi.mocked(networkRequest).mockImplementation(async <T>(_path: string, init?: RequestInit) => {
+    if (init?.method === 'POST') return {accepted_ids: sentIds(init), discarded_ids: []} as T
+    return await response as T
+  })
+
+  const reading = loadRecallHistory('en', 'ru')
+  await vi.waitFor(() => expect(networkRequest).toHaveBeenCalledOnce())
+  await syncRecallAttempts()
+  finishGet({attempts: []})
+  expect(await reading).toEqual([{...posting, uploaded: true}, otherTarget, quarantined])
+})
+
+it('does not let an older overlapping history request restore a newly reconciled purge', async () => {
+  const removed = attempt(1, {uploaded: true})
+  store.attempts = [removed]
+  let finishFirst!: (value: unknown) => void
+  const firstResponse = new Promise(resolve => { finishFirst = resolve })
+  vi.mocked(networkRequest).mockImplementationOnce(async () => await firstResponse as never)
+    .mockResolvedValueOnce({attempts: []})
+
+  const reading = loadRecallHistory('en', 'ru')
+  await vi.waitFor(() => expect(networkRequest).toHaveBeenCalledOnce())
+  await loadRecallHistory('en', 'ru')
+  finishFirst({attempts: [{
+    id: removed.id, word_id: removed.wordId, recalled: removed.recalled, occurred_at: removed.occurredAt,
+    language: removed.language, translation_language: removed.translationLanguage,
+  }]})
+  expect(await reading).toEqual([])
 })

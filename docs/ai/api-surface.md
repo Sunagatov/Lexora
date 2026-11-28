@@ -109,6 +109,10 @@ Protected router groups:
   words in one learning language. Each operation commits with its own receipt
   and returns its own status, so a rejected edit leaves independent edits eligible
   to sync. Creates, same-item dependencies, and topic operations use the single endpoint.
+- `GET /api/offline/identity` returns the authenticated catalog epoch. Offline change
+  and recall uploads can bind to it with `X-Lexora-Catalog-Epoch`. The write transaction
+  holds that epoch stable until commit and rejects stale identities with
+  `409 offline_catalog_mismatch` before changing data.
 - Updates compare previous values for every edited field (and deletion state).
   Deletion/restoration compares the complete item. Topic deletion/restoration
   also checks its affected words, so newer server edits are not silently lost.
@@ -168,6 +172,17 @@ Rejected edits stay saved until retried or explicitly discarded. Keeping the ser
 version updates the cached item from the conflict response before refreshing the library.
 The client saves receipt and cursor metadata separately from cached rows when the rows
 did not change.
+Foreground devices retry failed catalog refreshes and accept unrelated server rows
+while an edit waits for review. A pending edit retains its local row and dependencies.
+Relative bulk topic changes rebase onto the current membership. An unsent delete and
+restore of the same word cancel locally. Uploads already attempted retain their receipts.
+
+New backups record the catalog epoch and stage unsent recall until explicit resume
+verifies the library. A backup with pending work and no verified identity remains
+available for read-only review and re-export. Export and restore share a 128 MiB limit.
+The first offline download can finish if the optional Daily Mix request times out.
+Expired saved mixes renew on the next open. Offline access follows a seven-day window
+after successful online verification and ends when a session rejection is observed.
 
 ## Recall Practice
 
@@ -178,6 +193,10 @@ did not change.
 - The Offline screen shows unsent and rejected recall attempts. A rejected attempt is kept
   for manual retry while valid attempts continue. JSON backups include unsent recall IDs,
   and restored attempts wait for the user to resume sync.
+  Rejected outcomes are excluded from metrics and due practice and can be discarded
+  individually. A full server history read removes purged acknowledged records.
+  New timestamps more than five minutes ahead are rejected and due practice ignores
+  future timestamps while the server clock catches up.
 - `GET /api/stats/learning/recall/due` returns up to ten active, translated, non-Parked cards.
   It prioritizes due attempts before new Weak or unrated cards. Successive correct answers
   schedule 1, 3, 7, 14 and 30 day gaps. A missed answer resets the gap to one day.

@@ -6,7 +6,13 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.features.offline.cursor import CatalogChangeRequest, catalog_changes, read_catalog_cursor
+from app.features.offline.cursor import (
+    CATALOG_MISMATCH,
+    CatalogChangeRequest,
+    catalog_changes,
+    read_catalog_cursor,
+    require_catalog_epoch,
+)
 from app.features.offline.service import (
     OfflineChange,
     OfflineRevisions,
@@ -26,6 +32,7 @@ from app.features.words.exceptions import DuplicateWordInTopicError
 from app.shared.deps import get_db
 
 router = APIRouter(prefix="/api/offline", tags=["offline"])
+CatalogEpochHeader = Annotated[str | None, Header(alias="X-Lexora-Catalog-Epoch")]
 
 
 class OfflineChangeBatch(BaseModel):
@@ -47,6 +54,12 @@ def _begin_consistent_read(db: Session) -> None:
     # Snapshot rows and their select-in relationships must see the same commit.
     if db.get_bind().dialect.name == "postgresql":
         db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"))
+
+
+@router.get("/identity")
+def get_catalog_identity(db: Annotated[Session, Depends(get_db)]):
+    cursor = read_catalog_cursor(db)
+    return {"epoch": cursor.epoch if cursor else None}
 
 
 @router.get("/snapshot")
@@ -91,8 +104,10 @@ def sync_change(
     change: OfflineChange,
     db: Annotated[Session, Depends(get_db)],
     conflict_details: Annotated[bool, Header(alias="X-Lexora-Conflict-Details")] = False,
+    catalog_epoch: CatalogEpochHeader = None,
 ):
     try:
+        require_catalog_epoch(db, catalog_epoch)
         return apply_change(db, change, include_conflict_details=conflict_details)
     except HTTPException:
         db.rollback()
@@ -121,12 +136,18 @@ def sync_change(
 
 
 @router.post("/changes/batch")
-def sync_change_batch(payload: OfflineChangeBatch, db: Annotated[Session, Depends(get_db)]):
+def sync_change_batch(
+    payload: OfflineChangeBatch,
+    db: Annotated[Session, Depends(get_db)],
+    catalog_epoch: CatalogEpochHeader = None,
+):
     results = []
     for change in payload.changes:
         try:
-            result = sync_change(change, db, conflict_details=True)
+            result = sync_change(change, db, conflict_details=True, catalog_epoch=catalog_epoch)
         except HTTPException as error:
+            if isinstance(error.detail, dict) and error.detail.get("code") == CATALOG_MISMATCH:
+                raise
             if error.status_code not in (400, 404, 409, 422):
                 raise
             results.append({"change_id": str(change.id), "status": error.status_code, "detail": error.detail})

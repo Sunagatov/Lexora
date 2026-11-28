@@ -12,7 +12,25 @@ from app.features.words.model import Word
 from app.shared.config import settings
 
 MAX_CHANGED_ROWS = 4_000
+CATALOG_MISMATCH = "offline_catalog_mismatch"
 CatalogId = Annotated[int, Field(strict=True, ge=1, le=2_147_483_647)]
+
+
+def require_catalog_epoch(db: Session, epoch: str | None) -> None:
+    if epoch is None:
+        return
+    current = None
+    if db.get_bind().dialect.name == "postgresql" and db.scalar(text("""
+        SELECT to_regclass('offline_catalog_epoch') IS NOT NULL
+           AND to_regclass('offline_catalog_changes') IS NOT NULL
+    """)):
+        # Hold the identity stable through the caller's content and receipt commit.
+        current = db.scalar(text("SELECT epoch FROM offline_catalog_epoch WHERE singleton FOR SHARE"))
+    if current != epoch:
+        raise HTTPException(409, {
+            "code": CATALOG_MISMATCH,
+            "message": "The saved library belongs to a different catalog. Local changes are preserved.",
+        })
 
 
 class CatalogCursor(BaseModel):

@@ -26,6 +26,8 @@ export type SnapshotDelta = Snapshot & {
 export type Change = {
   id: string
   occurred_at?: string
+  unsentDelete?: boolean
+  topicDelta?: {add: number[]; remove: number[]}
   entity: 'word' | 'topic'
   action: 'create' | 'update' | 'delete' | 'restore'
   entity_id: number
@@ -51,6 +53,8 @@ export type Replica = Snapshot & {
   changes: Change[]
   revision?: string
   restorePaused?: boolean
+  catalogEpoch?: string
+  stagedRecall?: RecallAttempt[]
   forceWordIds?: number[]
   forceTopicIds?: number[]
   blockedChanges?: Record<string, BlockedChange>

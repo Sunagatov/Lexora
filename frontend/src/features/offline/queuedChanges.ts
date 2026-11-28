@@ -3,7 +3,7 @@ import {networkRequest} from '@/shared/api/http'
 import type {BlockedChange, Change, OfflineConflict, OfflineWord, Replica} from './types'
 
 const PER_REQUEST = 24
-const REJECTED = [400, 404, 409, 422]
+const REJECTED = [400, 404, 409, 413, 422]
 type Upload = {change_id: string; status: number; result?: {entity_id: number}; detail?: unknown}
 
 const keyOf = (change: Change) => `${change.entity}:${change.entity_id}`
@@ -11,12 +11,24 @@ const languageOf = (change: Change) => String(change.data.language ?? change.bef
 const batchable = (change: Change) => change.entity === 'word' && change.action === 'update' && change.entity_id > 0
 
 function writes(change: Change) {
-  return [keyOf(change), ...change.affected_words.map(word => `word:${word.id}`)]
+  const items = [keyOf(change), ...change.affected_words.map(word => `word:${word.id}`)]
+  if (change.entity === 'topic' && ['delete', 'restore'].includes(change.action)) {
+    items.push(`topic-members:${change.entity_id}`)
+  }
+  if (change.entity === 'word' && Array.isArray(change.data.topic_ids)) {
+    const before = new Set(Array.isArray(change.before.topic_ids) ? change.before.topic_ids : [])
+    const after = new Set(change.data.topic_ids)
+    for (const id of new Set([...before, ...after])) {
+      if (before.has(id) !== after.has(id)) items.push(`topic-members:${id}`)
+    }
+  }
+  return items
 }
 
 function dependencies(change: Change) {
-  const topics = [change.before.topic_ids, change.data.topic_ids].flatMap(value => Array.isArray(value) ? value : [])
-  for (const id of [change.before.parent_topic_id, change.data.parent_topic_id]) {
+  const topics = [change.data.topic_ids, change.data.topic_ids || change.action === 'restore' ? change.before.topic_ids : undefined]
+    .flatMap(value => Array.isArray(value) ? value : [])
+  for (const id of [change.data.parent_topic_id, 'parent_topic_id' in change.data || change.action === 'restore' ? change.before.parent_topic_id : undefined]) {
     if (typeof id === 'number') topics.push(id)
   }
   return [...writes(change), ...topics.map(id => `topic:${id}`)]
@@ -40,33 +52,95 @@ export function chooseUploads(replica: Replica, attempted: ReadonlySet<string>, 
   return selected
 }
 
-function headers(change: Change) {
-  return {'X-Lexora-Language': languageOf(change), 'X-Lexora-Conflict-Details': 'true'}
+function headers(change: Change, epoch?: string) {
+  return {'X-Lexora-Language': languageOf(change), 'X-Lexora-Conflict-Details': 'true',
+    ...(epoch ? {'X-Lexora-Catalog-Epoch': epoch} : {})}
 }
 
 export function isRejected(status: number) { return REJECTED.includes(status) }
 
-export async function uploadChanges(changes: Change[]): Promise<Upload[]> {
+function wireChange(change: Change) {
+  const wire = {...change}
+  delete wire.unsentDelete
+  delete wire.topicDelta
+  return wire
+}
+
+export async function uploadChanges(changes: Change[], epoch?: string): Promise<Upload[]> {
   if (changes.length === 1) {
     const [change] = changes
     try {
       const result = await networkRequest<{entity_id: number}>('/api/offline/changes', {
-        method: 'POST', headers: headers(change), body: JSON.stringify(change), signal: AbortSignal.timeout(20_000),
+        method: 'POST', headers: headers(change, epoch), body: JSON.stringify(wireChange(change)), signal: AbortSignal.timeout(20_000),
       })
       return [{change_id: change.id, status: 200, result}]
     } catch (error) {
-      if (!(error instanceof ApiError) || !isRejected(error.status)) throw error
+      if (!(error instanceof ApiError) || !isRejected(error.status) ||
+        (error.detail as {code?: string} | undefined)?.code === 'offline_catalog_mismatch') throw error
       return [{change_id: change.id, status: error.status, detail: error.detail ?? error.message}]
     }
   }
   const {results} = await networkRequest<{results: Upload[]}>('/api/offline/changes/batch', {
-    method: 'POST', headers: headers(changes[0]), body: JSON.stringify({changes}), signal: AbortSignal.timeout(60_000),
+    method: 'POST', headers: headers(changes[0], epoch), body: JSON.stringify({changes: changes.map(wireChange)}), signal: AbortSignal.timeout(60_000),
   })
   if (!Array.isArray(results) || results.length !== changes.length ||
     results.some((result, i) => result.change_id !== changes[i].id || (result.status !== 200 && !isRejected(result.status)))) {
     throw new Error('Lexora could not verify the upload response. Your edits are saved on this device.')
   }
   return results
+}
+
+export function applyTopicDelta(ids: number[], {add, remove}: NonNullable<Change['topicDelta']>) {
+  return [...new Set([...ids, ...add])].filter(id => !remove.includes(id))
+}
+
+export function retryAgainstServer(change: Change, serverItem: Record<string, unknown>): Change {
+  const data = change.topicDelta && Array.isArray(serverItem.topic_ids)
+    ? {...change.data, topic_ids: applyTopicDelta(serverItem.topic_ids, change.topicDelta)}
+    : change.data
+  return {...change, id: crypto.randomUUID(), before: serverItem, data}
+}
+
+export function repairRejectedCreations(replica: Replica) {
+  const repaired = new Set<string>()
+  const absorbed = new Set<string>()
+  const wordFields = new Set(['term', 'topic_ids', 'definition', 'notes', 'translation_language', 'translation_entries',
+    'example_entries', 'synonym_entries', 'antonym_entries', 'collocation_entries', 'confusable_entries', 'knowledge_level',
+    'part_of_speech', 'cefr_level', 'register', 'countability', 'frequency_rank', 'pattern', 'pronunciation_ipa',
+    'pronunciation_audio_url', 'image_url', 'transliteration', 'verb_form', 'is_active', 'language'])
+  const topicFields = new Set(['name', 'slug', 'description', 'parent_topic_id', 'is_active', 'language'])
+  for (const [index, create] of replica.changes.entries()) {
+    if (create.action !== 'create' || !replica.blockedChanges?.[create.id] ||
+      replica.blockedChanges[create.id].missingLocalDependency) continue
+    const fields = create.entity === 'word' ? wordFields : topicFields
+    const data = {...create.data}
+    const merged: string[] = []
+    for (const edit of replica.changes.slice(index + 1)) {
+      if (keyOf(edit) !== keyOf(create)) {
+        if (dependencies(edit).includes(keyOf(create))) break
+        continue
+      }
+      if (edit.action !== 'update' || !Object.keys(edit.data).every(field => fields.has(field)) ||
+        ('translation_language' in edit.data && edit.data.translation_language !== (data.translation_language ?? 'ru') &&
+          ['translation_entries', 'definition', 'notes'].some(field => field in data))) break
+      if ('term' in edit.data && edit.data.term !== data.term) {
+        for (const field of ['pronunciation_ipa', 'pronunciation_audio_url', 'transliteration']) {
+          if (!(field in edit.data)) delete data[field]
+        }
+      }
+      if ('name' in edit.data && edit.data.name !== data.name && !('slug' in edit.data)) delete data.slug
+      Object.assign(data, edit.data)
+      merged.push(edit.id)
+    }
+    if (!merged.length || JSON.stringify(data) === JSON.stringify(create.data)) continue
+    delete replica.blockedChanges[create.id]
+    const id = crypto.randomUUID()
+    replica.changes[index] = {...create, id, data}
+    repaired.add(id)
+    merged.forEach(id => absorbed.add(id))
+  }
+  if (absorbed.size) replica.changes = replica.changes.filter(change => !absorbed.has(change.id))
+  return repaired
 }
 
 export function describeRejected(change: Change, detail: unknown): BlockedChange {

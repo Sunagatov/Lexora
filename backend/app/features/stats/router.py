@@ -1,8 +1,9 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Header, Query
 from sqlalchemy.orm import Session
 
+from app.features.offline.cursor import require_catalog_epoch
 from app.features.stats.entries import (
     LibraryGap,
     RevisitGroup,
@@ -72,7 +73,12 @@ def get_recall_attempts(db: StatsDB):
 
 
 @router.post("/learning/recall")
-def post_recall_attempts(payload: RecallBatch, db: StatsDB):
+def post_recall_attempts(
+    payload: RecallBatch,
+    db: StatsDB,
+    catalog_epoch: Annotated[str | None, Header(alias="X-Lexora-Catalog-Epoch")] = None,
+):
+    require_catalog_epoch(db, catalog_epoch)
     return save_recall_attempts(db, payload)
 
 

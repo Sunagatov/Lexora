@@ -1,4 +1,4 @@
-import {appendOfflineValue, deleteOfflineValue, mutateOfflineValue, readOfflineValue, readRecallUploadState, readReplica, RECALL_HISTORY_KEY} from '@/features/offline/storage'
+import {appendRecallOutcome, deleteOfflineValue, mutateOfflineValue, readOfflineValue, readRecallUploadState, readReplica, RECALL_HISTORY_KEY} from '@/features/offline/storage'
 import {networkRequest} from '@/shared/api/http'
 import {ApiError} from '@/shared/api/apiError'
 import {CSRF_TOKEN_STORAGE_KEY} from '@/shared/auth/storage'
@@ -7,8 +7,11 @@ import type {Word} from '@/features/words/types/wordTypes'
 const DAY_MS = 24 * 60 * 60 * 1000
 const DELAYS = [1, 3, 7, 14, 30]
 const ENDPOINT = '/api/stats/learning/recall'
+const RECALL_ID_CONFLICT = 'A recall attempt conflicts with one on the server.'
+const RECALL_CATALOG_MISMATCH = 'This recall attempt belongs to a different Lexora library.'
 type RecallSyncState = {pending: number; failed: number; busy: boolean; error?: string}
 const syncListeners = new Set<() => void>()
+const historyRequests = new Map<string, symbol>()
 let status: RecallSyncState = {pending: 0, failed: 0, busy: false}
 let temporaryError: string | undefined
 let flushing: {epoch: number; promise: Promise<void>} | undefined
@@ -20,6 +23,7 @@ export type RecallAttempt = {
   occurredAt: string
   language: string
   translationLanguage: string
+  catalogEpoch?: string
   id?: string
   uploaded?: boolean
   syncError?: string
@@ -72,7 +76,18 @@ function assignMissingIds(epoch: number) {
 function sameOutcome(left: RecallAttempt, right: RecallAttempt) {
   return left.wordId === right.wordId && left.language === right.language &&
     left.translationLanguage === right.translationLanguage && left.recalled === right.recalled &&
-    Date.parse(left.occurredAt) === Date.parse(right.occurredAt)
+    Date.parse(left.occurredAt) === Date.parse(right.occurredAt) &&
+    subMillisecondDigits(left.occurredAt) === subMillisecondDigits(right.occurredAt)
+}
+
+function matchesCatalog(attempt: RecallAttempt, catalogEpoch?: string) {
+  return !catalogEpoch || !attempt.catalogEpoch || attempt.catalogEpoch === catalogEpoch
+}
+
+function subMillisecondDigits(value: string) {
+  // Date.parse keeps only milliseconds. The server retains microseconds.
+  const fraction = /:\d{2}\.(\d+)/.exec(value)?.[1] ?? ''
+  return fraction.padEnd(6, '0').slice(3, 6)
 }
 
 export async function readRecallHistory() {
@@ -80,7 +95,7 @@ export async function readRecallHistory() {
 }
 
 export async function saveRecallAttempt(event: RecallAttempt) {
-  await appendOfflineValue(RECALL_HISTORY_KEY, {...event, id: event.id ?? crypto.randomUUID()}, (attempt: RecallAttempt) =>
+  await appendRecallOutcome({...event, id: event.id ?? crypto.randomUUID()}, (attempt: RecallAttempt) =>
     attempt.wordId === event.wordId && attempt.occurredAt === event.occurredAt
     && attempt.language === event.language && attempt.translationLanguage === event.translationLanguage)
   await refreshRecallSyncStatus()
@@ -99,6 +114,15 @@ export async function pendingRecallCount() {
   return (await readRecallHistory()).filter(attempt => !attempt.uploaded).length
 }
 
+export async function failedRecallAttempts(): Promise<RecallAttempt[]> {
+  return (await readRecallHistory()).filter(attempt => !attempt.uploaded && attempt.syncError)
+}
+
+export async function discardFailedRecallAttempt(id: string): Promise<void> {
+  await updateAttempts(historyEpoch, rows => rows.filter(row => row.id !== id || row.uploaded || !row.syncError))
+  await refreshRecallSyncStatus()
+}
+
 export async function exportPendingRecallAttempts(): Promise<RecallAttempt[]> {
   const epoch = historyEpoch
   await assignMissingIds(epoch)
@@ -106,8 +130,9 @@ export async function exportPendingRecallAttempts(): Promise<RecallAttempt[]> {
   return epoch === historyEpoch ? rows.filter(row => !row.uploaded) : []
 }
 
-async function uploadAttempts(pending: PendingAttempt[], epoch: number): Promise<void> {
-  if (epoch !== historyEpoch) return
+async function uploadAttempts(pending: PendingAttempt[], epoch: number, rejectedCatalogs: Set<string | undefined>): Promise<void> {
+  const catalogEpoch = pending[0].catalogEpoch
+  if (epoch !== historyEpoch || rejectedCatalogs.has(catalogEpoch)) return
   let acknowledgments: RecallAcknowledgments
   try {
     const attempts = pending.map(attempt => ({
@@ -115,20 +140,31 @@ async function uploadAttempts(pending: PendingAttempt[], epoch: number): Promise
       language: attempt.language, translation_language: attempt.translationLanguage,
     }))
     acknowledgments = await networkRequest<RecallAcknowledgments>(ENDPOINT, {
-      method: 'POST', body: JSON.stringify({attempts}), signal: AbortSignal.timeout(12_000),
+      method: 'POST', headers: catalogEpoch ? {'X-Lexora-Catalog-Epoch': catalogEpoch} : undefined,
+      body: JSON.stringify({attempts}), signal: AbortSignal.timeout(12_000),
     })
   } catch (error) {
     if (!(error instanceof ApiError) || (error.status !== 409 && error.status !== 422)) throw error
     if (epoch !== historyEpoch) return
-    if (pending.length > 1) {
-      const middle = Math.floor(pending.length / 2)
-      await uploadAttempts(pending.slice(0, middle), epoch)
-      await uploadAttempts(pending.slice(middle), epoch)
+    const detail = error.detail
+    const code = typeof detail === 'object' && detail !== null && 'code' in detail ? detail.code : undefined
+    if (error.status === 409 && code === 'offline_catalog_mismatch') {
+      rejectedCatalogs.add(catalogEpoch)
+      await updateAttempts(epoch, rows => rows.map(row => !row.uploaded && row.catalogEpoch === catalogEpoch
+        ? {...row, syncError: RECALL_CATALOG_MISMATCH} : row))
       return
     }
-    const syncError = error.status === 409 ? 'A recall attempt conflicts with one on the server.'
-      : 'A recall attempt was rejected by the server.'
-    await updateAttempts(epoch, rows => rows.map(row => row.id === pending[0].id && !row.uploaded ? {...row, syncError} : row))
+    if (pending.length > 1) {
+      const middle = Math.floor(pending.length / 2)
+      await uploadAttempts(pending.slice(0, middle), epoch, rejectedCatalogs)
+      await uploadAttempts(pending.slice(middle), epoch, rejectedCatalogs)
+      return
+    }
+    let syncError = 'A recall attempt was rejected by the server.'
+    if (error.status === 409) syncError = RECALL_ID_CONFLICT
+    else if (code === 'recall_timestamp_ahead') syncError = 'The recall attempt was more than five minutes ahead of the server.'
+    await updateAttempts(epoch, rows => rows.map(row => row.id === pending[0].id && !row.uploaded &&
+      row.catalogEpoch === catalogEpoch ? {...row, syncError} : row))
     return
   }
   if (epoch !== historyEpoch) return
@@ -136,13 +172,19 @@ async function uploadAttempts(pending: PendingAttempt[], epoch: number): Promise
   const discarded = new Set(acknowledgments.discarded_ids)
   const acknowledged = new Map(pending.filter(({id}) => accepted.has(id) !== discarded.has(id))
     .map(({id}) => [id, accepted.has(id)]))
-  await updateAttempts(epoch, rows => rows.flatMap(row => {
-    if (!row.id || !acknowledged.has(row.id)) return [row]
-    if (!acknowledged.get(row.id)) return []
-    const uploaded = {...row, uploaded: true}
-    delete uploaded.syncError
-    return [uploaded]
-  }))
+  await updateAttempts(epoch, rows => {
+    const locallyAccepted = new Set(rows.filter(row => row.id && !row.uploaded && row.catalogEpoch === catalogEpoch &&
+      acknowledged.get(row.id)).map(row => row.id))
+    return rows.flatMap(row => {
+      if (!row.id || !acknowledged.has(row.id)) return [row]
+      if (!row.uploaded && row.catalogEpoch !== catalogEpoch) return [row]
+      if (!acknowledged.get(row.id)) return []
+      if (row.uploaded) return locallyAccepted.has(row.id) ? [] : [row]
+      const uploaded = {...row, uploaded: true}
+      delete uploaded.syncError
+      return [uploaded]
+    })
+  })
   if (acknowledged.size !== pending.length) throw new Error('The server did not acknowledge every recall attempt.')
 }
 
@@ -161,15 +203,16 @@ export function syncRecallAttempts(forceRetry = false): Promise<void> {
     // Commit identifiers for legacy attempts before uploading any of them.
     await assignMissingIds(epoch)
     const retried = new Set<string>()
+    const rejectedCatalogs = new Set<string | undefined>()
     while (navigator.onLine && epoch === historyEpoch) {
       const {attempts, paused, hasReplica} = await readRecallUploadState()
       if (paused && (hasReplica || !forceRetry)) return
-      const pending = attempts.filter((attempt): attempt is PendingAttempt =>
-        !!attempt.id && !attempt.uploaded && (!attempt.syncError || (forceRetry && !retried.has(attempt.id))))
-        .slice(0, 100)
-      if (!pending.length) return
+      const ready = attempts.filter((attempt): attempt is PendingAttempt => !!attempt.id && !attempt.uploaded &&
+        !rejectedCatalogs.has(attempt.catalogEpoch) && (!attempt.syncError || (forceRetry && !retried.has(attempt.id))))
+      if (!ready.length) return
+      const pending = ready.filter(attempt => attempt.catalogEpoch === ready[0].catalogEpoch).slice(0, 100)
       for (const {id} of pending) retried.add(id)
-      await uploadAttempts(pending, epoch)
+      await uploadAttempts(pending, epoch, rejectedCatalogs)
       if (epoch === historyEpoch) await refreshRecallSyncStatus()
     }
   })().catch(error => {
@@ -191,38 +234,74 @@ export function syncRecallAttempts(forceRetry = false): Promise<void> {
 
 export const recallHistoryQueryKey = ['recall-history'] as const
 
+function reconcileHistory(rows: RecallAttempt[], baseline: Map<string, RecallAttempt>, remote: WireAttempt[], catalogEpoch?: string) {
+  const incoming = new Map<string, RecallAttempt>(remote.map(attempt => [attempt.id, {
+    id: attempt.id, wordId: attempt.word_id, recalled: attempt.recalled, occurredAt: attempt.occurred_at,
+    language: attempt.language, translationLanguage: attempt.translation_language, uploaded: true,
+  }]))
+  const reconciled = new Set<string>()
+  for (const row of rows) {
+    if (!row.id || !row.uploaded) continue
+    const before = baseline.get(row.id)
+    if (before && before.catalogEpoch === row.catalogEpoch && sameOutcome(before, row)) {
+      reconciled.add(row.id)
+      const server = incoming.get(row.id)
+      if (server && row.catalogEpoch && matchesCatalog(row, catalogEpoch) && sameOutcome(row, server)) {
+        server.catalogEpoch = row.catalogEpoch
+      }
+    } else if (matchesCatalog(row, catalogEpoch)) {
+      incoming.delete(row.id) // Another scope or an acknowledgment newer than this request.
+    }
+  }
+  return [...rows.flatMap(row => {
+    if (!row.id) return [row]
+    if (row.uploaded) return reconciled.has(row.id) ? [] : [row]
+    const server = incoming.get(row.id)
+    if (!server || !matchesCatalog(row, catalogEpoch) || row.syncError === RECALL_CATALOG_MISMATCH) return [row]
+    if (sameOutcome(row, server)) {
+      if (row.catalogEpoch) server.catalogEpoch = row.catalogEpoch
+      return []
+    }
+    return [{...row, syncError: row.syncError ?? RECALL_ID_CONFLICT}]
+  }), ...incoming.values()]
+}
+
 export async function loadRecallHistory(language: string, translationLanguage: string, signal?: AbortSignal) {
   const epoch = historyEpoch
   if (navigator.onLine) {
+    const scope = `${language}:${translationLanguage}`
+    const request = Symbol()
+    historyRequests.set(scope, request)
     try {
+      const local = await readRecallUploadState()
+      const baseline = new Map(local.attempts.flatMap(row =>
+        row.id && row.uploaded && row.language === language && row.translationLanguage === translationLanguage
+          ? [[row.id, row] as const] : []))
+      if (epoch !== historyEpoch) return []
       const response = await networkRequest<{attempts: WireAttempt[]}>(ENDPOINT, {
         headers: {'X-Lexora-Language': language, 'X-Lexora-Translation-Language': translationLanguage}, signal,
       })
       if (epoch !== historyEpoch) return []
-      await updateAttempts(epoch, rows => {
-        const merged = new Map(rows.filter(row => row.id).map(row => [row.id, row]))
-        for (const attempt of response.attempts) {
-          const remote = {
-            id: attempt.id, wordId: attempt.word_id, recalled: attempt.recalled, occurredAt: attempt.occurred_at,
-            language: attempt.language, translationLanguage: attempt.translation_language, uploaded: true,
-          }
-          const local = merged.get(attempt.id)
-          // A conflicting history row cannot acknowledge a locally queued payload with that ID.
-          if (!local || local.uploaded || sameOutcome(local, remote)) merged.set(attempt.id, remote)
-        }
-        return [...rows.filter(row => !row.id), ...merged.values()]
-      })
-      await refreshRecallSyncStatus()
+      if (historyRequests.get(scope) === request && response.attempts.every(
+        attempt => attempt.language === language && attempt.translation_language === translationLanguage,
+      )) {
+        await updateAttempts(epoch, rows => historyRequests.get(scope) === request
+          ? reconcileHistory(rows, baseline, response.attempts, local.catalogEpoch) : rows)
+        await refreshRecallSyncStatus()
+      }
     } catch (error) {
       if (signal?.aborted) throw error
+    } finally {
+      if (historyRequests.get(scope) === request) historyRequests.delete(scope)
     }
   }
-  return readRecallHistory()
+  const {attempts, catalogEpoch} = await readRecallUploadState()
+  return epoch === historyEpoch ? attempts.filter(row => matchesCatalog(row, catalogEpoch)) : []
 }
 
-function schedule(history: RecallAttempt[], language: string, translationLanguage: string, through = Infinity) {
+function schedule(history: RecallAttempt[], language: string, translationLanguage: string, through = Date.now()) {
   const attempts = history.filter(item => item.language === language && item.translationLanguage === translationLanguage
-    && Date.parse(item.occurredAt) <= through)
+    && !item.syncError && Date.parse(item.occurredAt) <= through)
     .sort((a, b) => Date.parse(a.occurredAt) - Date.parse(b.occurredAt) || (a.id ?? '').localeCompare(b.id ?? ''))
   const words = new Map<number, {dueAt: number; successes: number; lastAt: number}>()
   let recalled = 0, delayed = 0, delayedRecalled = 0, scheduled = 0, scheduledRecalled = 0
@@ -271,7 +350,9 @@ export async function loadDueRecallWords(language: string, translationLanguage: 
   }
   const [replica, history] = await Promise.all([readReplica(), readRecallHistory()])
   const now = Date.now()
-  const {words: dates} = schedule(history, language, translationLanguage, now)
+  const catalogEpoch = replica?.catalogEpoch ?? replica?.cursor?.epoch
+  const currentHistory = history.filter(attempt => matchesCatalog(attempt, catalogEpoch))
+  const {words: dates} = schedule(currentHistory, language, translationLanguage, now)
   const candidates = (replica?.words ?? []).filter(word => (word.language ?? 'en') === language &&
     word.id > 0 && !word.deleted_at && word.is_active && word.knowledge_level !== 5).map(word => ({
     word, dueAt: dates.get(word.id)?.dueAt,

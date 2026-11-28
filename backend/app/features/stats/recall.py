@@ -30,6 +30,7 @@ from app.features.words.schemas import WordResponse
 
 PRACTICE_SIZE = 10
 RECALL_INTERVALS = (1, 3, 7, 14, 30)
+MAX_RECALL_CLOCK_SKEW = timedelta(minutes=5)
 
 
 class RecallEvent(BaseModel):
@@ -107,13 +108,20 @@ def save_recall_attempts(db: Session, batch: RecallBatch) -> dict[str, list[str]
         ).all()) if pending else {}
         discarded = set()
         new_rows = []
+        latest_time = datetime.now(UTC) + MAX_RECALL_CLOCK_SKEW
         for event_id, row in sorted(pending.items()):
             word_language = word_languages.get(row["word_id"])
             if word_language is None:
                 discarded.add(event_id)
             elif word_language != row["language"]:
                 raise HTTPException(422, "The learning language does not match the recall word")
+            elif row["occurred_at"] > latest_time:
+                raise HTTPException(422, {
+                    "code": "recall_timestamp_ahead",
+                    "message": "A recall attempt was more than five minutes ahead of the server.",
+                })
             else:
+                # Keep the original valid timestamp so retry comparisons do not change with the clock.
                 new_rows.append(row)
         if new_rows:
             insert = sqlite_insert if db.get_bind().dialect.name == "sqlite" else pg_insert
@@ -159,12 +167,13 @@ def get_due_recall_words(db: Session) -> list[WordResponse]:
     recall_scope = (
         RecallAttempt.language == language,
         RecallAttempt.translation_language == target,
+        RecallAttempt.occurred_at <= now,
     )
     last_by_word: dict[int, tuple[int, datetime]] = {}
     rows = db.execute(
         select(RecallAttempt.word_id, RecallAttempt.recalled, RecallAttempt.occurred_at)
         .join(Word, Word.id == RecallAttempt.word_id)
-        .where(*word_scope, *recall_scope, RecallAttempt.occurred_at <= now)
+        .where(*word_scope, *recall_scope)
         .order_by(RecallAttempt.occurred_at, RecallAttempt.id)
     )
     for word_id, recalled, occurred_at in rows:

@@ -22,9 +22,9 @@ vi.mock('../storage', async importOriginal => ({
   readRecallUploadState: async () => ({attempts: [], paused: false, hasReplica: !!fake.replica}),
   mutateOfflineValue: async () => {},
   writeReplica: async (replica: Replica) => { fake.write(); fake.replica = structuredClone(replica) },
-  writeSyncState: async ({changes, cursor, forceWordIds, forceTopicIds, revisions, revision, savedAt, public_config, blockedChanges, refreshPending}: Replica) => {
+  writeSyncState: async ({changes, cursor, catalogEpoch, forceWordIds, forceTopicIds, revisions, revision, savedAt, public_config, blockedChanges, refreshPending}: Replica) => {
     fake.writeSync()
-    Object.assign(fake.replica!, structuredClone({changes, cursor, forceWordIds, forceTopicIds, revisions, revision,
+    Object.assign(fake.replica!, structuredClone({changes, cursor, catalogEpoch, forceWordIds, forceTopicIds, revisions, revision,
       savedAt, public_config, blockedChanges, refreshPending}))
   },
   writeMixState: async ({mixes, mixReviewedAt, nextId}: Replica) => {
@@ -41,6 +41,8 @@ vi.mock('../storage', async importOriginal => ({
 
 async function setup(online = false) {
   vi.resetModules()
+  const {rememberOfflineAccess} = await import('@/shared/auth/offlineAccess')
+  rememberOfflineAccess()
   vi.stubGlobal('indexedDB', {})
   vi.stubGlobal('BroadcastChannel', class { onmessage = null; postMessage() {} })
   vi.spyOn(window, 'setInterval').mockReturnValue(1)
@@ -63,6 +65,7 @@ afterEach(() => {
   Reflect.deleteProperty(navigator, 'serviceWorker')
   Reflect.deleteProperty(navigator, 'locks')
   localStorage.removeItem('lexora-offline-logout')
+  localStorage.removeItem('lexora-offline-access')
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
@@ -83,6 +86,36 @@ it('opens a saved iOS library immediately when the phone is offline', async () =
   const {request} = await setup()
   await expect(request('/auth/session')).resolves.toEqual({authenticated: true, csrf_token: ''})
   expect(fake.network).not.toHaveBeenCalled()
+})
+
+it('keeps the saved copy after a session rejection and requires online sign-in to reopen it', async () => {
+  fake.ios = true
+  Object.defineProperty(navigator, 'locks', {configurable: true, value: {}})
+  const {request, offline} = await setup(true)
+  const {ApiError} = await import('@/shared/api/apiError')
+  fake.network.mockRejectedValueOnce(new ApiError(401, 'Session rejected'))
+  await expect(request('/auth/session')).rejects.toMatchObject({status: 401})
+  vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+  await expect(request('/auth/session')).resolves.toMatchObject({authenticated: false})
+  await expect(request('/api/words/-2')).rejects.toMatchObject({status: 401})
+  expect(offline.offlineStatus().saved).toBe(true)
+})
+
+it('retries a refresh-only outage while the app is still open', async () => {
+  const {request, offline} = await setup(true)
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+  fake.network.mockResolvedValueOnce({csrf_token: 'test-only'}).mockRejectedValueOnce(new TypeError('Temporary outage'))
+  await offline.syncOffline(true)
+  expect(offline.offlineStatus()).toMatchObject({offline: true, refreshPending: true, pending: 0})
+  fake.network.mockResolvedValueOnce({csrf_token: 'test-only'})
+    .mockResolvedValueOnce({version: 1, words: fake.replica!.words, topics: fake.replica!.topics})
+  const tick = vi.mocked(window.setInterval).mock.calls.find(([, delay]) => delay === 60_000)?.[0]
+  expect(tick).toBeTypeOf('function')
+  if (typeof tick === 'function') tick()
+  await offline.syncOffline()
+  expect(offline.offlineStatus()).toMatchObject({offline: false, refreshPending: undefined})
+  fake.network.mockResolvedValueOnce({recovered: true})
+  await expect(request('/api/stats/library')).resolves.toEqual({recovered: true})
 })
 
 it('keeps online-only statistics and usage requests out of saved-library storage', async () => {
@@ -152,12 +185,16 @@ it('uploads independent words in one request and keeps a rejected word without b
   remapId(fake.replica!, 'topic', -1, 1)
   remapId(fake.replica!, 'word', -2, 21)
   fake.replica!.words.push({...fake.replica!.words[0], id: 22, term: 'unrelated'})
+  fake.replica!.cursor = {version: 1, epoch: 'a'.repeat(32), revision: '1'}
   for (const id of [21, 22]) await request(`/api/words/${id}`, {method: 'PUT', body: JSON.stringify({knowledge_level: 4})})
   const [rejected, valid] = fake.replica!.changes
   fake.write.mockClear()
   vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
   fake.network.mockImplementation(async (path: string, init: RequestInit) => {
     if (path === '/auth/session') return {csrf_token: 'test-only'}
+    if (path === '/api/offline/cursor') return {version: 1, cursor: {...fake.replica!.cursor, revision: '2'},
+      words: [{...fake.replica!.words[0], knowledge_level: 3},
+        {...fake.replica!.words[1], term: 'independent server change'}], topics: [], removed_word_ids: [], removed_topic_ids: []}
     expect(path).toBe('/api/offline/changes/batch')
     expect(JSON.parse(String(init.body)).changes.map((edit: {id: string}) => edit.id)).toEqual([rejected.id, valid.id])
     return {results: [
@@ -168,8 +205,101 @@ it('uploads independent words in one request and keeps a rejected word without b
   await offline.syncOffline(true)
   expect(fake.replica!.changes.map(edit => edit.id)).toEqual([rejected.id])
   expect(offline.offlineStatus()).toMatchObject({pending: 1, issues: [{changeId: rejected.id, message: 'This word no longer exists'}]})
-  expect(fake.write).not.toHaveBeenCalled()
+  expect(fake.replica!.words[0].knowledge_level).toBe(4)
+  expect(fake.replica!.words[1].term).toBe('independent server change')
+  expect(fake.write).toHaveBeenCalledTimes(1)
   expect(fake.writeSync).toHaveBeenCalledTimes(1)
+})
+
+it('repairs a definitive duplicate rejection with the queued corrected name', async () => {
+  const {request, offline} = await setup()
+  const {ApiError} = await import('@/shared/api/apiError')
+  const {remapId} = await import('../changes')
+  remapId(fake.replica!, 'topic', -1, 1)
+  const newWord = await request('/api/words', {method: 'POST',
+    body: JSON.stringify({term: 'meadow', topic_ids: [1]})}) as {id: number}
+  await request('/api/words/' + newWord.id, {method: 'PUT', body: JSON.stringify({term: 'sunny meadow'})})
+  const original = fake.replica!.changes[0]
+  const sent: Array<{id: string; data: {term: string}}> = []
+  vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
+  fake.network.mockImplementation(async (path: string, init: RequestInit) => {
+    if (path === '/auth/session') return {csrf_token: 'test-only'}
+    if (path.includes('/snapshot?')) return {version: 1, words: fake.replica!.words, topics: fake.replica!.topics}
+    const edit = JSON.parse(String(init.body))
+    sent.push(edit)
+    if (edit.id === original.id) throw new ApiError(409, 'Duplicate word')
+    return {entity_id: 23}
+  })
+  await offline.syncOffline(true)
+  expect(sent.map(edit => edit.data.term)).toEqual(['meadow', 'sunny meadow'])
+  expect(sent[1].id).not.toBe(original.id)
+  expect(offline.offlineStatus().pending).toBe(0)
+  expect(fake.replica!.words.find(word => word.id === 23)?.term).toBe('sunny meadow')
+})
+
+it('adds an offline topic without removing one independently added on the server', async () => {
+  const {request, offline} = await setup()
+  const {ApiError} = await import('@/shared/api/apiError')
+  const {remapId} = await import('../changes')
+  remapId(fake.replica!, 'topic', -1, 1)
+  remapId(fake.replica!, 'word', -2, 21)
+  fake.replica!.topics.push({...fake.replica!.topics[0], id: 2, name: 'Local'}, {...fake.replica!.topics[0], id: 3, name: 'Remote'})
+  const remote = {...fake.replica!.words[0], topic_ids: [1, 3]}
+  await request('/api/words/batch', {method: 'PATCH', body: JSON.stringify({word_ids: [21], add_topic_ids: [2]})})
+  const change = fake.replica!.changes[0]
+  vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
+  fake.network.mockImplementation(async (path: string, init: RequestInit) => {
+    if (path === '/auth/session') return {csrf_token: 'test-only'}
+    if (path.includes('/snapshot?')) return {version: 1, words: [remote], topics: fake.replica!.topics}
+    const sent = JSON.parse(String(init.body))
+    expect(sent).not.toHaveProperty('topicDelta')
+    if (sent.id === change.id) throw new ApiError(409, 'Conflict', {
+      code: 'offline_edit_conflict', change_id: sent.id, server_item: remote,
+      fields: [{field: 'topic_ids', before: [1], device: [1, 2], server: [1, 3]}],
+    })
+    expect(sent.data.topic_ids).toEqual([1, 3, 2])
+    remote.topic_ids = sent.data.topic_ids
+    return {entity_id: 21}
+  })
+  await offline.syncOffline(true)
+  expect(fake.replica!.words[0].topic_ids).toEqual([1, 3, 2])
+  expect(offline.offlineStatus()).toMatchObject({pending: 0, conflict: undefined})
+})
+
+it('keeps the library download when the optional Daily Word Mix request times out', async () => {
+  fake.ios = true
+  Object.defineProperty(navigator, 'locks', {configurable: true, value: {}})
+  const {offline} = await setup(true)
+  const snapshot = structuredClone(fake.replica!)
+  await offline.removeOffline()
+  fake.network.mockResolvedValueOnce(snapshot).mockRejectedValueOnce(new DOMException('Timed out', 'TimeoutError'))
+  await offline.saveOffline()
+  expect(offline.offlineStatus()).toMatchObject({saved: true, words: 1})
+})
+
+it('cancels a delete restored before uploading and mirrors the server pronunciation reset', async () => {
+  const {request} = await setup()
+  await request('/api/words/-2', {method: 'DELETE'})
+  await request('/api/trash/words/-2/restore', {method: 'POST'})
+  expect(fake.replica!.changes).toEqual([])
+  expect(fake.replica!.words[0].deleted_at).toBeNull()
+  fake.replica!.words[0].pronunciation_ipa = '/old/'
+  fake.replica!.words[0].pronunciation_audio_url = 'https://example.test/old.mp3'
+  await request('/api/words/-2', {method: 'PUT', body: JSON.stringify({term: 'impatient'})})
+  await request('/api/words/-2', {method: 'PUT', body: JSON.stringify({pronunciation_ipa: '/new/'})})
+  expect(fake.replica!.changes[1].before).toMatchObject({pronunciation_ipa: null, pronunciation_audio_url: null})
+})
+
+it('keeps delete and restore separate if the delete may have reached the server', async () => {
+  const {request, offline} = await setup()
+  await request('/api/words/-2', {method: 'DELETE'})
+  vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
+  fake.network.mockResolvedValueOnce({csrf_token: 'test-only'}).mockRejectedValueOnce(new TypeError('Lost receipt'))
+  await offline.syncOffline(true)
+  vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+  await request('/api/trash/words/-2/restore', {method: 'POST'})
+  expect(fake.replica!.changes.map(change => change.action)).toEqual(['delete', 'restore'])
+  expect(fake.replica!.changes[0]).not.toHaveProperty('unsentDelete')
 })
 
 it('shows the chosen server value immediately if downloading the catalog fails', async () => {
@@ -252,11 +382,28 @@ it('restores a backup locally and waits for explicit sync, while protecting curr
   vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
   await offline.syncOffline(true)
   expect(fake.network).not.toHaveBeenCalled()
-  fake.network.mockResolvedValueOnce({csrf_token: 'test-only'})
-    .mockResolvedValueOnce({version: 1, words: backup.words, topics: backup.topics})
+  fake.network.mockResolvedValueOnce({version: 1, words: backup.words, topics: backup.topics})
   await offline.resumeOfflineSync()
-  expect(fake.network.mock.calls.map(([path]) => path)).toEqual(['/auth/session', '/api/offline/snapshot?include_revisions=true&include_cursor=true'])
+  expect(fake.network.mock.calls.map(([path]) => path)).toEqual(['/api/offline/snapshot?include_revisions=true&include_cursor=true'])
   expect(offline.offlineStatus().restorePaused).toBeUndefined()
+})
+
+it('keeps staged edits and recall read-only if the backup belongs to another library', async () => {
+  const {offline, request} = await setup()
+  const {changeItem} = await import('../changes')
+  const backup = {...structuredClone(fake.replica!), catalogEpoch: 'a'.repeat(32)}
+  changeItem(backup, 'word', 'update', -2, {knowledge_level: 4})
+  await offline.restoreOfflineBackup({...backup, recallAttempts: [{
+    id: crypto.randomUUID(), wordId: 21, occurredAt: new Date().toISOString(),
+    recalled: true, language: 'en', translationLanguage: 'ru',
+  }]})
+  await expect(request('/api/words/-2', {method: 'PUT', body: JSON.stringify({knowledge_level: 3})})).rejects.toMatchObject({status: 409})
+  vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
+  fake.network.mockResolvedValueOnce({epoch: 'b'.repeat(32)})
+  await expect(offline.resumeOfflineSync()).rejects.toThrow('different Lexora library')
+  expect(offline.offlineStatus().restorePaused).toBe(true)
+  expect(fake.replica?.stagedRecall).toHaveLength(1)
+  expect(fake.network.mock.calls.map(([path]) => path)).toEqual(['/api/offline/identity'])
 })
 
 it('retries deferred iOS sign-out with the session CSRF token', async () => {
@@ -321,7 +468,7 @@ it('copies the current practice set and its progress when saving all words offli
     register: async () => ({active: {state: 'activated'}}), ready: Promise.resolve(),
   }})
   const snapshot = structuredClone(fake.replica!)
-  const mix: StudyQueue = {id: 40, generated_at: '2026-10-17', expires_at: '2026-10-18', is_active: true,
+  const mix: StudyQueue = {id: 40, generated_at: new Date().toISOString(), expires_at: new Date(Date.now() + 86_400_000).toISOString(), is_active: true,
     total_count: 1, completed_count: 1, items: [{id: 50, word_id: -2, position: 0, word: snapshot.words[0], is_completed: true, completed_at: '2026-10-17'}]}
   fake.network.mockImplementation(async (path: string) => path === '/api/offline/snapshot?include_revisions=true&include_cursor=true' ? snapshot : mix)
   await offline.saveOffline()
@@ -329,6 +476,10 @@ it('copies the current practice set and its progress when saving all words offli
   const savedMix = await request('/api/smart-review') as StudyQueue
   expect(savedMix.id).toBe(40)
   expect(savedMix.completed_count).toBe(1)
+  fake.replica!.mixes!.en.expires_at = '2000-01-01T00:00:00Z'
+  const renewed = await request('/api/smart-review') as StudyQueue
+  expect(renewed.id).not.toBe(40)
+  expect(renewed.completed_count).toBe(0)
 })
 
 it('saves only practice state and shares the ID sequence with offline word creation', async () => {

@@ -76,7 +76,9 @@ function OfflineDialog({onClose}: {onClose: () => void}) {
       )}
       {state.saved && <button type="button" disabled={busy} onClick={() => { void run(exportOfflineBackup) }}>Export offline backup</button>}
       {state.saved && <button type="button" disabled={busy} onClick={() => {
-        if (window.confirm(state.pending ? `Remove the saved copy and ${state.pending} unsynced changes from this device? Export a backup first to keep them.` : 'Remove the offline copy from this device? Server data will be kept.')) void run(removeOffline)
+        if (window.confirm(state.pending || state.stagedRecallCount ? `Remove the saved copy, ${state.pending} unsynced edits and ${state.stagedRecallCount ?? 0} restored recall attempts? Export a backup to keep them.` : 'Remove the offline copy from this device? Server data will be kept.')) {
+          void run(() => removeOffline(state.stagedRecallCount))
+        }
       }}>Remove saved copy</button>}
       <button type="button" onClick={onClose}>Done</button>
     </div>

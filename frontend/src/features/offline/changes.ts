@@ -53,6 +53,7 @@ export function changeItem(replica: Replica, entity: Change['entity'], action: C
   if (data.language && data.language !== languagePreferences().language) fail('Language must match the current library.')
   if (action !== 'create' && !current) throw new ApiError(404, 'Item not found in the offline copy.')
   const change: Change = {id: crypto.randomUUID(), entity, action, entity_id: id, data: structuredClone(data), before: structuredClone(current ?? {}), affected_words: []}
+  if (entity === 'word' && action === 'delete') change.unsentDelete = true
 
   if (entity === 'word') {
     let word = replica.words.find(w => w.id === id)
@@ -80,6 +81,9 @@ export function changeItem(replica: Replica, entity: Change['entity'], action: C
         if (Array.isArray(data.topic_ids)) validateTopics(replica, data.topic_ids as number[])
         const updated = {...word, ...data, updated_at: now} as OfflineWord
         if (updated.term !== word.term) {
+          for (const field of ['pronunciation_ipa', 'pronunciation_audio_url', 'transliteration'] as const) {
+            if (!(field in data) || data[field] === word[field]) updated[field] = null
+          }
           updated.pronunciation_easy = null
           updated.pronunciation_note_ru = null
         }
@@ -91,6 +95,16 @@ export function changeItem(replica: Replica, entity: Change['entity'], action: C
       } else {
         if (!word.topic_ids.some(topicId => replica.topics.some(t => t.id === topicId && !t.deleted_at))) fail('Restore a topic before restoring this word.')
         checkWord(replica, word)
+        const deleteIndex = replica.changes.reduce((last, edit, index) =>
+          edit.entity === 'word' && edit.entity_id === id ? index : last, -1)
+        const deletion = replica.changes[deleteIndex]
+        if (deletion?.action === 'delete' && deletion.unsentDelete && !replica.changes.slice(deleteIndex + 1)
+          .some(edit => edit.affected_words.some(item => item.id === id))) {
+          replica.changes.splice(deleteIndex, 1)
+          word.deleted_at = deletion.before.deleted_at as string | null
+          word.deleted_via_topic_id = deletion.before.deleted_via_topic_id as number | null | undefined
+          return word
+        }
         word.deleted_at = null
         word.deleted_via_topic_id = null
       }
@@ -198,6 +212,9 @@ export function remapId(replica: Replica, entity: Change['entity'], temporary: n
     if (entity === 'topic') for (const value of [change.data, change.before]) {
       if (Array.isArray(value.topic_ids)) value.topic_ids = value.topic_ids.map(id => remap(Number(id)))
       if (typeof value.parent_topic_id === 'number') value.parent_topic_id = remap(value.parent_topic_id)
+    }
+    if (entity === 'topic' && change.topicDelta) {
+      change.topicDelta = {add: change.topicDelta.add.map(remap), remove: change.topicDelta.remove.map(remap)}
     }
     change.affected_words.forEach(remapWord)
   })

@@ -1,4 +1,4 @@
-import { useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import {parseOfflineBackup} from '@/features/offline/backup'
 import {
   discardOfflineChange,
@@ -13,7 +13,8 @@ import {
   syncOffline,
 } from '@/features/offline/offline'
 import type {OfflineBackup} from '@/features/offline/types'
-import {recallSyncStatus, subscribeRecallSync, syncRecallAttempts} from '@/features/stats/model/recallHistory'
+import {discardFailedRecallAttempt, failedRecallAttempts, recallSyncStatus, subscribeRecallSync, syncRecallAttempts} from '@/features/stats/model/recallHistory'
+import type {RecallAttempt} from '@/features/stats/model/recallHistory'
 import {OfflineConflict} from './OfflineConflict'
 
 export function AccountOffline() {
@@ -23,6 +24,12 @@ export function AccountOffline() {
   const [preview, setPreview] = useState<{fileName: string; replica: OfflineBackup} | null>(null)
   const [backupBusy, setBackupBusy] = useState(false)
   const [resolving, setResolving] = useState(false)
+  const [failedRecall, setFailedRecall] = useState<RecallAttempt[]>([])
+  useEffect(() => {
+    let active = true
+    void failedRecallAttempts().then(items => { if (active) setFailedRecall(items) }).catch(() => {})
+    return () => { active = false }
+  }, [recall])
   const fileInput = useRef<HTMLInputElement>(null)
   const run = async (action: () => Promise<void>) => {
     setError('')
@@ -155,12 +162,12 @@ export function AccountOffline() {
               onClick={() => {
                 if (
                   window.confirm(
-                    state.pending
-                      ? `Remove this device's saved copy and ${state.pending} unsynced changes? Export an offline backup first. Server data will be kept.`
+                    state.pending || state.stagedRecallCount
+                      ? `Remove this device's saved copy, ${state.pending} unsynced edits and ${state.stagedRecallCount ?? 0} restored recall attempts? Export a backup to keep them.`
                       : 'Remove the saved copy from this device? Server data will be kept.',
                   )
                 )
-                  void run(removeOffline)
+                  void run(() => removeOffline(state.stagedRecallCount))
               }}
             >
               Remove saved copy
@@ -200,6 +207,24 @@ export function AccountOffline() {
           ))}
         </section>
       )}
+      {!!failedRecall.length && (
+        <section className="account-surface" aria-label="Recall attempts that need attention">
+          <h2 className="account-card-title">Recall attempts that need attention</h2>
+          {failedRecall.map(attempt => <div className="account-row" key={attempt.id}>
+            <span>
+              Word {attempt.wordId} · {attempt.recalled ? 'Recalled' : 'Missed'}
+              <small>{new Date(attempt.occurredAt).toLocaleString()} · {attempt.language} → {attempt.translationLanguage}</small>
+              <small>{attempt.syncError}</small>
+            </span>
+            <button type="button" className="account-button" disabled={busy} onClick={() => {
+              if (attempt.id && window.confirm('Discard this rejected recall attempt?')) {
+                const id = attempt.id
+                void recoverEdit(() => discardFailedRecallAttempt(id))
+              }
+            }}>Discard attempt</button>
+          </div>)}
+        </section>
+      )}
       {preview && (
         <section className="account-surface" aria-label="Offline backup preview">
           <div className="account-row">
@@ -222,7 +247,7 @@ export function AccountOffline() {
               : 'Restore this backup as the saved library on this device. You can review it before resuming sync.'}
           </p>
           <div className="account-actions">
-            <button type="button" className="account-button" disabled={busy || state.pending > 0}
+            <button type="button" className="account-button" disabled={busy || state.pending > 0 || !!state.stagedRecallCount}
               onClick={() => void restoreBackup(preview.replica)}>Restore backup</button>
             <button type="button" className="account-button" disabled={backupBusy}
               onClick={() => setPreview(null)}>Cancel preview</button>
