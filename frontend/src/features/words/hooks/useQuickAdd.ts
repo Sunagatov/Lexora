@@ -6,23 +6,16 @@ import {ApiError} from '@/shared/api/apiError'
 import type {Topic} from '@/features/topics/types/topicTypes'
 import type {EnrichResult} from '@/features/words/types/wordTypes'
 import {queryKeys} from '@/app/queryKeys'
-import {ensureInboxTopic, findTopicByName} from '@/features/words/api/quickAddAssistApi'
+import {ensureInboxTopic, findInboxTopic} from '@/features/words/api/quickAddAssistApi'
 import {invalidateWordDependencies} from '@/features/words/model/wordCache'
 
-const INBOX_TOPIC_NAME = 'Inbox'
-const isInboxTopic = (topic: Topic) => topic.name.trim().toLowerCase() === INBOX_TOPIC_NAME.toLowerCase()
 const EMPTY_TOPICS: Topic[] = []
 type QuickAddPayload = Parameters<typeof quickAddWord>[0]
 
 function sortQuickAddTopics(topics: Topic[]): Topic[] {
-  const inboxTopics: Topic[] = []
-  const otherTopics: Topic[] = []
-  for (const topic of topics) {
-    if (isInboxTopic(topic)) inboxTopics.push(topic)
-    else otherTopics.push(topic)
-  }
-  otherTopics.sort((a, b) => a.name.localeCompare(b.name))
-  return [...inboxTopics, ...otherTopics]
+  const inbox = findInboxTopic(topics)
+  const sorted = topics.filter(topic => topic !== inbox).sort((a, b) => a.name.localeCompare(b.name))
+  return inbox ? [inbox, ...sorted] : sorted
 }
 
 export function useQuickAdd() {
@@ -47,7 +40,7 @@ export function useQuickAdd() {
 
   useEffect(() => {
     if (topicId !== null || topics.length === 0) return
-    const inbox = findTopicByName(topics, INBOX_TOPIC_NAME)
+    const inbox = findInboxTopic(topics)
     if (inbox) setTopicId(inbox.id)
   }, [topics, topicId])
 
