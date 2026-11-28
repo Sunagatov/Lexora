@@ -1,5 +1,5 @@
 import {ORPHAN_RECALL_ERROR} from './types'
-import type {OfflineWord, Replica} from './types'
+import type {OfflineWord, RemappedWords, Replica} from './types'
 import type {RecallAttempt} from '@/features/stats/model/recallHistory'
 
 const DATABASE = 'lexora-offline-v1'
@@ -9,6 +9,7 @@ const RECALL_RESTORE_PAUSED = 'recall-restore-paused'
 const CATALOG_EPOCH = 'catalog-epoch'
 const WORD_UPDATES = 'word-updates'
 const WORD_ALIASES = 'word-aliases'
+const WORD_ALIAS_CREATED_AT = 'word-alias-created-at'
 type MixProgress = {completed: number; total: number}
 type MixProgressByLanguage = Record<string, MixProgress>
 let database: Promise<IDBDatabase> | undefined
@@ -86,6 +87,7 @@ export function initializeMixProgress(replica: Replica) {
       if (entry.result === undefined) store.put(mixProgress(replica), MIX_PROGRESS)
     }
     if (replica.wordAliases) store.put(replica.wordAliases, WORD_ALIASES)
+    if (replica.wordAliasCreatedAt) store.put(replica.wordAliasCreatedAt, WORD_ALIAS_CREATED_AT)
     const epoch = replica.catalogEpoch ?? replica.cursor?.epoch
     if (epoch) {
       const existing = store.get(CATALOG_EPOCH)
@@ -106,7 +108,7 @@ export function mergeRestoredRecall(rows: RecallAttempt[], attempts: RecallAttem
   return merged.length > rows.length ? merged : rows
 }
 
-export function writeReplica(replica?: Replica, restoredRecall?: RecallAttempt[], remappedWords?: Map<number, number>, discardedWordId?: number): Promise<void> {
+export function writeReplica(replica?: Replica, restoredRecall?: RecallAttempt[], remappedWords?: RemappedWords, discardedWordId?: number): Promise<void> {
   return updateData(store => {
     if (replica) {
       store.put(replica, 'replica')
@@ -120,6 +122,8 @@ export function writeReplica(replica?: Replica, restoredRecall?: RecallAttempt[]
     store.delete(WORD_UPDATES)
     if (replica?.wordAliases) store.put(replica.wordAliases, WORD_ALIASES)
     else store.delete(WORD_ALIASES)
+    if (replica?.wordAliasCreatedAt) store.put(replica.wordAliasCreatedAt, WORD_ALIAS_CREATED_AT)
+    else store.delete(WORD_ALIAS_CREATED_AT)
     const epoch = replica?.catalogEpoch ?? replica?.cursor?.epoch
     if (epoch) store.put(epoch, CATALOG_EPOCH)
     else store.delete(CATALOG_EPOCH)
@@ -133,9 +137,9 @@ export function writeReplica(replica?: Replica, restoredRecall?: RecallAttempt[]
           if (attempt.wordId < 0 && (!replica || attempt.wordId === discardedWordId)) {
             return {...attempt, syncError: ORPHAN_RECALL_ERROR}
           }
-          const id = remappedWords?.get(attempt.wordId)
-          if (!id || (attempt.catalogEpoch && attempt.catalogEpoch !== epoch)) return attempt
-          return {...attempt, wordId: id, catalogEpoch: attempt.catalogEpoch ?? epoch}
+          const origin = remappedWords?.get(attempt.wordId)
+          if (!origin || (attempt.catalogEpoch && attempt.catalogEpoch !== epoch)) return attempt
+          return {...attempt, wordId: origin.id, wordCreatedAt: origin.createdAt, catalogEpoch: attempt.catalogEpoch ?? epoch}
         })
         store.put(mergeRestoredRecall(rows, (restoredRecall ?? []).map(attempt =>
           ({...attempt, catalogEpoch: attempt.catalogEpoch ?? epoch}))), RECALL_HISTORY_KEY)
@@ -194,12 +198,16 @@ export async function appendRecallOutcome(value: RecallAttempt, exists: (item: R
       if (paused) return
       const epoch = store.get(CATALOG_EPOCH)
       const aliases = store.get(WORD_ALIASES)
+      const aliasCreatedAt = store.get(WORD_ALIAS_CREATED_AT)
       const request = store.get(RECALL_HISTORY_KEY)
       request.onsuccess = () => {
         const attempts: RecallAttempt[] = request.result ?? []
-        const wordId = aliases.result?.[value.wordId] ?? value.wordId
+        const catalogEpoch = value.catalogEpoch ?? epoch.result
+        const mappedId = value.wordId < 0 && catalogEpoch === epoch.result ? aliases.result?.[value.wordId] : undefined
+        const wordId = mappedId ?? value.wordId
+        const wordCreatedAt = mappedId ? aliasCreatedAt.result?.[value.wordId] : value.wordCreatedAt
         const alreadySaved = attempts.some(row => row.wordId === wordId && exists({...row, wordId: value.wordId}))
-        if (!alreadySaved) store.put([...attempts, {...value, wordId, catalogEpoch: epoch.result}], RECALL_HISTORY_KEY)
+        if (!alreadySaved) store.put([...attempts, {...value, wordId, catalogEpoch, wordCreatedAt}], RECALL_HISTORY_KEY)
       }
     }
   })

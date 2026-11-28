@@ -34,6 +34,10 @@ function date(value: unknown): value is string {
   return typeof value === 'string' && Number.isFinite(Date.parse(value))
 }
 
+function zonedDate(value: unknown): value is string {
+  return date(value) && /(?:Z|[+-]\d{2}:\d{2})$/i.test(value)
+}
+
 function text(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0
 }
@@ -101,7 +105,7 @@ function change(value: unknown): value is Change {
     && /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(value.id)
     && (value.entity === 'word' || value.entity === 'topic') && id(value.entity_id)
     && (value.action === 'create' || value.action === 'update' || value.action === 'delete' || value.action === 'restore')
-    && (value.occurred_at === undefined || (date(value.occurred_at) && /(?:Z|[+-]\d{2}:\d{2})$/i.test(value.occurred_at)))
+    && (value.occurred_at === undefined || zonedDate(value.occurred_at))
     && safeJsonRecord(value.data) && safeJsonRecord(value.before)
     && (value.data.language === undefined || text(value.data.language))
     && (value.before.language === undefined || text(value.before.language))
@@ -157,21 +161,28 @@ function readText(file: File): Promise<string> {
 
 function pendingRecall(value: unknown): value is RecallAttempt & {id: string} {
   return record(value) && typeof value.id === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value.id) &&
-    id(value.wordId) && date(value.occurredAt) && /(?:Z|[+-]\d{2}:\d{2})$/i.test(value.occurredAt) &&
+    id(value.wordId) && zonedDate(value.occurredAt) &&
     typeof value.recalled === 'boolean' && !value.uploaded && LEARNING_LANGUAGES.some(item => item.code === value.language) &&
     (value.translationLanguage === 'en' || value.translationLanguage === 'ru') &&
-    (value.catalogEpoch === undefined || catalogIdentity(value.catalogEpoch))
+    (value.catalogEpoch === undefined || catalogIdentity(value.catalogEpoch)) &&
+    (value.wordCreatedAt === undefined || zonedDate(value.wordCreatedAt)) &&
+    (value.catalogCheckpoint === undefined || (record(value.catalogCheckpoint) && catalogIdentity(value.catalogEpoch) &&
+      value.catalogCheckpoint.epoch === value.catalogEpoch && validCheckpoint(value.catalogCheckpoint)))
 }
 
 function catalogIdentity(value: unknown): value is string {
   return typeof value === 'string' && /^[a-f0-9]{32}$/.test(value)
 }
 
+function validCheckpoint(value: Record<string, unknown>): value is {revision: string; checkpoint: string} {
+  return typeof value.revision === 'string' && /^(?:0|[1-9][0-9]{0,18})$/.test(value.revision) &&
+    catalogIdentity(value.checkpoint)
+}
+
 function backupCheckpoint(value: unknown): Extract<CatalogCursor, {version: 2}> | undefined {
   if (!record(value) || value.version !== 2 || !catalogIdentity(value.epoch)) return undefined
   const point = record(value.read_through) ? value.read_through : value
-  if (typeof point.revision !== 'string' || !/^(?:0|[1-9][0-9]{0,18})$/.test(point.revision) ||
-    typeof point.checkpoint !== 'string' || !/^[a-f0-9]{32}$/.test(point.checkpoint)) return undefined
+  if (!validCheckpoint(point)) return undefined
   return {version: 2, epoch: value.epoch, revision: point.revision, checkpoint: point.checkpoint}
 }
 
@@ -188,7 +199,7 @@ export async function parseOfflineBackup(file: File, password?: string): Promise
     || !Array.isArray(value.words) || !Array.isArray(value.topics) || !Array.isArray(value.changes)) {
     throw new Error('Choose a version 1 offline backup exported from Lexora.')
   }
-  const {words, topics, changes, nextId, savedAt, public_config, wordAliases, topicAliases, mix: legacyMix, mixes, mixReviewedAt, recallAttempts, catalogEpoch} = value
+  const {words, topics, changes, nextId, savedAt, public_config, wordAliases, wordAliasCreatedAt, topicAliases, mix: legacyMix, mixes, mixReviewedAt, recallAttempts, catalogEpoch} = value
   if (catalogEpoch !== undefined && !catalogIdentity(catalogEpoch)) {
     throw new Error('The backup contains an invalid library identity.')
   }
@@ -214,6 +225,10 @@ export async function parseOfflineBackup(file: File, password?: string): Promise
     throw new Error('The backup contains invalid pending edits.')
   }
   if (!aliases(wordAliases) || !aliases(topicAliases)) throw new Error('The backup contains invalid saved links.')
+  if (wordAliasCreatedAt !== undefined && (!record(wordAliasCreatedAt) ||
+    !Object.entries(wordAliasCreatedAt).every(([key, time]) => wordAliases?.[Number(key)] && zonedDate(time)))) {
+    throw new Error('The backup contains invalid saved word identities.')
+  }
   if ((legacyMix !== undefined && !mix(legacyMix))
     || (mixes !== undefined && (!record(mixes) || !Object.values(mixes).every(mix)))
     || (mixReviewedAt !== undefined && (!record(mixReviewedAt)
@@ -240,10 +255,14 @@ export async function parseOfflineBackup(file: File, password?: string): Promise
       const restored = {...item}
       delete restored.unsentDelete
       return restored
-    }), wordAliases, topicAliases, mix: legacyMix,
+    }), wordAliases, wordAliasCreatedAt: wordAliasCreatedAt as Replica['wordAliasCreatedAt'], topicAliases, mix: legacyMix,
     mixes: mixes as Replica['mixes'], mixReviewedAt: mixReviewedAt as Replica['mixReviewedAt'],
     public_config: public_config as Replica['public_config'],
-    recallAttempts: recallAttempts?.map(({id, wordId, occurredAt, recalled, language, translationLanguage, catalogEpoch, syncError}) =>
-      ({id: id.toLowerCase(), wordId, occurredAt, recalled, language, translationLanguage, ...(catalogEpoch ? {catalogEpoch} : {}), ...(syncError === ORPHAN_RECALL_ERROR ? {syncError} : {})})),
+    recallAttempts: recallAttempts?.map(({id, wordId, occurredAt, recalled, language, translationLanguage, catalogEpoch, catalogCheckpoint, wordCreatedAt, syncError}) =>
+      ({id: id.toLowerCase(), wordId, occurredAt, recalled, language, translationLanguage,
+        ...(catalogEpoch && {catalogEpoch}),
+        ...(catalogCheckpoint && {catalogCheckpoint: {epoch: catalogCheckpoint.epoch,
+          revision: catalogCheckpoint.revision, checkpoint: catalogCheckpoint.checkpoint}}),
+        ...(wordCreatedAt && {wordCreatedAt}), ...(syncError === ORPHAN_RECALL_ERROR && {syncError})})),
   }
 }

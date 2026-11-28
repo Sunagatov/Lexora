@@ -3,7 +3,11 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Header, Query
 from sqlalchemy.orm import Session
 
-from app.features.offline.cursor import require_catalog_epoch
+from app.features.offline.cursor import (
+    lock_catalog_identity,
+    require_catalog_checkpoint,
+    require_catalog_epoch,
+)
 from app.features.stats.entries import (
     LibraryGap,
     RevisitGroup,
@@ -83,9 +87,12 @@ def post_recall_attempts(
     payload: RecallBatch,
     db: StatsDB,
     catalog_epoch: Annotated[str | None, Header(alias="X-Lexora-Catalog-Epoch")] = None,
+    catalog_revision: Annotated[str | None, Header(alias="X-Lexora-Catalog-Revision")] = None,
+    catalog_checkpoint: Annotated[str | None, Header(alias="X-Lexora-Catalog-Checkpoint")] = None,
 ):
-    require_catalog_epoch(db, catalog_epoch)
-    return save_recall_attempts(db, payload)
+    bound = require_catalog_epoch(db, catalog_epoch)
+    require_catalog_checkpoint(db, catalog_epoch, catalog_revision, catalog_checkpoint)
+    return save_recall_attempts(db, payload, require_word_origin=bound or lock_catalog_identity(db) is not None)
 
 
 @router.get("/learning/recall/due", response_model=list[WordResponse])

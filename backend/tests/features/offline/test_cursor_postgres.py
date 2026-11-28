@@ -1,5 +1,6 @@
 import os
 import runpy
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
 
@@ -17,6 +18,9 @@ from app.features.offline import cursor as cursor_service
 from app.features.offline.cursor import CatalogChangeRequest
 from app.features.offline.router import get_cursor_changes, get_snapshot, sync_change
 from app.features.offline.service import OfflineChange, word_data
+from app.features.stats.recall import RecallBatch
+from app.features.stats.recall_model import RecallAttempt
+from app.features.stats.router import post_recall_attempts
 from app.features.topics.model import Topic
 from app.features.words.model import PartsOfSpeech, Word, WordExample
 from app.main import app
@@ -375,3 +379,47 @@ def test_legacy_mutation_matches_the_word_identity_before_applying(catalog_engin
         result = sync_change(OfflineChange(id=uuid4(), before=real, **changes), db, catalog_epoch=epoch)
         assert result["entity_id"] == word_id
         assert db.get(Word, word_id).knowledge_level == 4
+
+
+def test_recall_checks_original_branch_and_preserves_unverifiable_legacy_answers(catalog_engine):
+    with Session(catalog_engine) as db, db.begin():
+        word = Word(term="Original recall word")
+        db.add(word)
+        db.flush()
+        word_id, original_creation = word.id, word.created_at
+    before = _snapshot(catalog_engine, version=2)["cursor"]
+    with Session(catalog_engine) as db, db.begin():
+        db.get(Word, word_id).definition = "Old branch"
+    old = _snapshot(catalog_engine, version=2)["cursor"]
+    with catalog_engine.begin() as connection:
+        connection.execute(text("DELETE FROM offline_catalog_changes WHERE revision > :base"), {"base": int(before["revision"])})
+        connection.execute(text("SELECT setval('offline_catalog_revision_seq', :base)"), {"base": int(before["revision"])})
+    with Session(catalog_engine) as db, db.begin():
+        db.get(Word, word_id).created_at = original_creation + timedelta(seconds=1)
+    latest = _snapshot(catalog_engine, version=2)["cursor"]
+    assert old["revision"] == latest["revision"]
+    assert old["epoch"] == latest["epoch"]
+    assert old["checkpoint"] != latest["checkpoint"]
+
+    queued = {"id": str(uuid4()), "word_id": word_id, "language": "en",
+              "translation_language": "ru", "recalled": True, "occurred_at": datetime.now(UTC)}
+    with Session(catalog_engine) as db:
+        legacy = RecallBatch(attempts=[queued])
+        held = post_recall_attempts(legacy, db, catalog_epoch=old["epoch"])
+        assert held == {"accepted_ids": [], "discarded_ids": [], "unverified_ids": [queued["id"]]}
+        assert db.get(RecallAttempt, queued["id"]) is None
+
+        with pytest.raises(HTTPException) as error:
+            post_recall_attempts(legacy, db, catalog_epoch=old["epoch"],
+                                 catalog_revision=old["revision"], catalog_checkpoint=old["checkpoint"])
+        assert error.value.detail["code"] == "offline_catalog_mismatch"
+        db.rollback()
+
+        wrong_word = RecallBatch(attempts=[{**queued, "word_created_at": original_creation}])
+        assert post_recall_attempts(wrong_word, db)["unverified_ids"] == [queued["id"]]
+        assert db.get(RecallAttempt, queued["id"]) is None
+
+        right_word = RecallBatch(attempts=[{**queued, "word_created_at": original_creation + timedelta(seconds=1)}])
+        assert post_recall_attempts(right_word, db, catalog_epoch=latest["epoch"],
+                                    catalog_revision=latest["revision"], catalog_checkpoint=latest["checkpoint"])["accepted_ids"] == [queued["id"]]
+        assert post_recall_attempts(legacy, db)["accepted_ids"] == [queued["id"]]

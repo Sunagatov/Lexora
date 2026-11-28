@@ -250,4 +250,7 @@ export function remapId(replica: Replica, entity: Change['entity'], temporary: n
   })
   const key = entity === 'word' ? 'wordAliases' : 'topicAliases'
   replica[key] = {...replica[key], [temporary]: actual}
+  if (entity === 'word' && createdAt) {
+    replica.wordAliasCreatedAt = {...replica.wordAliasCreatedAt, [temporary]: createdAt}
+  }
 }

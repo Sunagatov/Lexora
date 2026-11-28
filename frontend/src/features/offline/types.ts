@@ -68,9 +68,11 @@ export type Replica = Snapshot & {
   blockedChanges?: Record<string, BlockedChange>
   refreshPending?: boolean
   wordAliases?: Record<number, number>
+  wordAliasCreatedAt?: Record<number, string>
   topicAliases?: Record<number, number>
   mix?: StudyQueue
   mixes?: Record<string, StudyQueue>
   mixReviewedAt?: Record<number, string>
 }
 export type OfflineBackup = Replica & {recallAttempts?: RecallAttempt[]}
+export type RemappedWords = Map<number, {id: number; createdAt?: string}>

@@ -126,7 +126,7 @@ export function applySnapshotUpdate(replica: Replica, update: Snapshot | Snapsho
   }
   if (epoch && newEpoch && epoch !== newEpoch) {
     return {...replica, words, topics, ...syncState, public_config: update.public_config, revisions,
-      wordAliases: undefined, topicAliases: undefined, mix: undefined, mixes: undefined, mixReviewedAt: undefined}
+      wordAliases: undefined, wordAliasCreatedAt: undefined, topicAliases: undefined, mix: undefined, mixes: undefined, mixReviewedAt: undefined}
   }
   if (!replica.changes.length) return {...replica, words, topics, ...syncState, public_config: update.public_config, revisions}
 

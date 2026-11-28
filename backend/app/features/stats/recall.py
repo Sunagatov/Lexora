@@ -44,6 +44,7 @@ class RecallEvent(BaseModel):
     translation_language: TranslationLanguage
     occurred_at: AwareDatetime
     recalled: StrictBool
+    word_created_at: AwareDatetime | None = None
 
     @field_validator("occurred_at")
     @classmethod
@@ -82,13 +83,17 @@ def _conflicting_id() -> HTTPException:
     return HTTPException(409, "A recall attempt ID was reused with different content")
 
 
-def save_recall_attempts(db: Session, batch: RecallBatch) -> dict[str, list[str]]:
+def save_recall_attempts(
+    db: Session, batch: RecallBatch, *, require_word_origin: bool = False,
+) -> dict[str, list[str]]:
     attempts = {}
+    origins = {}
     for event in batch.attempts:
         event_id = str(event.id)
-        row = event.model_dump()
+        row = event.model_dump(exclude={"word_created_at"})
         row["id"] = event_id
-        if attempts.setdefault(event_id, row) != row:
+        if (attempts.setdefault(event_id, row) != row
+                or origins.setdefault(event_id, event.word_created_at) != event.word_created_at):
             raise _conflicting_id()
     if not attempts:
         return {"accepted_ids": [], "discarded_ids": []}
@@ -102,20 +107,25 @@ def save_recall_attempts(db: Session, batch: RecallBatch) -> dict[str, list[str]
                 raise _conflicting_id()
         pending = {event_id: event for event_id, event in attempts.items() if event_id not in stored}
         # Keep a concurrent purge from invalidating the FK between validation and insertion.
-        word_languages = dict(db.execute(
-            select(Word.id, Word.language)
+        words = {word_id: (language, created_at) for word_id, language, created_at in db.execute(
+            select(Word.id, Word.language, Word.created_at)
             .where(Word.id.in_({row["word_id"] for row in pending.values()}))
             .order_by(Word.id)
             .with_for_update(read=True, key_share=True)
-        ).all()) if pending else {}
-        discarded = set()
+        )} if pending else {}
+        discarded, unverified = set(), set()
         new_rows = []
         latest_time = datetime.now(UTC) + MAX_RECALL_CLOCK_SKEW
         for event_id, row in sorted(pending.items()):
-            word_language = word_languages.get(row["word_id"])
-            if word_language is None:
+            word = words.get(row["word_id"])
+            origin = origins[event_id]
+            if require_word_origin and origin is None:
+                unverified.add(event_id)
+            elif word is None:
                 discarded.add(event_id)
-            elif word_language != row["language"]:
+            elif origin is not None and _as_utc(word[1]) != origin:
+                unverified.add(event_id)
+            elif word[0] != row["language"]:
                 raise HTTPException(422, "The learning language does not match the recall word")
             elif row["occurred_at"] > latest_time:
                 raise HTTPException(422, {
@@ -138,8 +148,9 @@ def save_recall_attempts(db: Session, batch: RecallBatch) -> dict[str, list[str]
         db.rollback()
         raise
     return {
-        "accepted_ids": [key for key in attempts if key not in discarded],
+        "accepted_ids": [key for key in attempts if key not in discarded and key not in unverified],
         "discarded_ids": [key for key in attempts if key in discarded],
+        **({"unverified_ids": [key for key in attempts if key in unverified]} if unverified else {}),
     }
 
 

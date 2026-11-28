@@ -45,6 +45,19 @@ it('restores a queued recall answer for a word created offline', async () => {
   expect((await parseOfflineBackup(backup(original))).recallAttempts).toEqual([recall])
 })
 
+it('preserves the origin of a pending recall answer through backup and restore', async () => {
+  const catalogEpoch = 'a'.repeat(32)
+  const catalogCheckpoint = {epoch: catalogEpoch, revision: '42', checkpoint: 'b'.repeat(32)}
+  const recall = {id: crypto.randomUUID(), wordId: 21, language: 'en', translationLanguage: 'ru',
+    occurredAt: savedAt, recalled: true, wordCreatedAt: '2026-11-01T08:00:00.123456Z', catalogEpoch, catalogCheckpoint}
+  const original = {...exportedReplica(), recallAttempts: [recall]}
+
+  expect((await parseOfflineBackup(backup(original))).recallAttempts).toEqual([recall])
+  await expect(parseOfflineBackup(backup({...original,
+    recallAttempts: [{...recall, catalogCheckpoint: {...catalogCheckpoint, epoch: 'c'.repeat(32)}}]})))
+    .rejects.toThrow('invalid recall attempts')
+})
+
 it('can verify the library of a previous cursor-aware backup', async () => {
   const epoch = 'a'.repeat(32)
   const restored = await parseOfflineBackup(backup({...exportedReplica(), cursor: {version: 1, epoch, revision: '10'}}))
@@ -62,6 +75,7 @@ it('keeps legacy Daily Mix progress and aliases when rebuilding replica metadata
   }
   original.mixReviewedAt = {[-2]: savedAt}
   original.wordAliases = {[-10]: 9}
+  original.wordAliasCreatedAt = {[-10]: savedAt}
   original.topicAliases = {[-11]: 10}
   original.revision = 'device-revision'
   original.revisions = {version: 1, word_hashes: {'9': 'a'.repeat(64)}, topic_hashes: {'10': 'b'.repeat(64)}}
@@ -72,6 +86,7 @@ it('keeps legacy Daily Mix progress and aliases when rebuilding replica metadata
   expect(restored.mix).toEqual(original.mix)
   expect(restored.mixReviewedAt).toEqual(original.mixReviewedAt)
   expect(restored.wordAliases).toEqual(original.wordAliases)
+  expect(restored.wordAliasCreatedAt).toEqual(original.wordAliasCreatedAt)
   expect(restored.topicAliases).toEqual(original.topicAliases)
   expect(restored).not.toHaveProperty('revision')
   expect(restored).not.toHaveProperty('revisions')

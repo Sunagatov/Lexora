@@ -7,7 +7,7 @@ import {applySnapshotUpdate, collectSnapshotPages, fetchCatalogEpoch, fetchSnaps
 import {languagePreferences} from '@/features/languages/api'
 import {activeTopicIds, inLanguage, scopedReplica, listWords, wordSummary, sidebarStats, visibleWord} from './collections'
 import {ORPHAN_RECALL_ERROR} from './types'
-import type {Change, OfflineBackup, OfflineConflict, OfflineWord, Replica} from './types'
+import type {Change, OfflineBackup, OfflineConflict, OfflineWord, RemappedWords, Replica} from './types'
 import {changeLabel, chooseUploads, describeRejected, repairRejectedCreations, retryAgainstServer, undoRejected, uploadChanges} from './queuedChanges'
 import type {StudyQueue} from '@/features/smart-review/types/studyQueueTypes'
 import {CSRF_TOKEN_STORAGE_KEY} from '@/shared/auth/storage'
@@ -47,7 +47,7 @@ function report(replica?: Replica) {
 }
 
 async function persist(replica?: Replica, resetLists = false, metadataOnly = false, restoredRecall?: RecallAttempt[],
-  wordUpdate?: OfflineWord, remappedWords?: Map<number, number>, discardedWordId?: number) {
+  wordUpdate?: OfflineWord, remappedWords?: RemappedWords, discardedWordId?: number) {
   const saved = replica ? {...replica, revision: crypto.randomUUID()} : undefined
   if (saved && wordUpdate) await writeWordState(saved, wordUpdate)
   else if (saved && metadataOnly) await writeSyncState(saved)
@@ -442,7 +442,7 @@ export function syncOffline(forceRefresh = false, retryBlocked = forceRefresh): 
             const latest = await readReplica()
             if (!latest || latest.restorePaused) return
             let remapped = false, changed = false
-            const remappedWords = new Map<number, number>()
+            const remappedWords: RemappedWords = new Map()
             for (const outcome of results) {
               const index = latest.changes.findIndex(change => change.id === outcome.change_id)
               // Another tab may have already recorded the receipt or resolved the conflict.
@@ -467,8 +467,9 @@ export function syncOffline(forceRefresh = false, retryBlocked = forceRefresh): 
               latest.changes.splice(index, 1)
               if (latest.blockedChanges) delete latest.blockedChanges[change.id]
               if (change.action === 'create') {
-                if (change.entity === 'word') remappedWords.set(change.entity_id, id)
-                remapId(latest, change.entity, change.entity_id, id, outcome.result?.item?.created_at)
+                const createdAt = outcome.result?.item?.created_at
+                if (change.entity === 'word') remappedWords.set(change.entity_id, {id, createdAt})
+                remapId(latest, change.entity, change.entity_id, id, createdAt)
                 remapped = true
               }
               refreshAcceptedEdit(latest, change, id)
@@ -612,7 +613,7 @@ export async function resumeOfflineSync() {
         return old && old.language === word.language && old.term === word.term &&
           Number.isFinite(Date.parse(word.created_at)) && Date.parse(old.created_at) === Date.parse(word.created_at)
       }).map(word => word.id))
-      const canonical = applySnapshotUpdate({...library, wordAliases: undefined, topicAliases: undefined}, fresh)
+      const canonical = applySnapshotUpdate({...library, wordAliases: undefined, wordAliasCreatedAt: undefined, topicAliases: undefined}, fresh)
       const preserveMix = (mix: StudyQueue) => {
         const items = mix.items.filter(item => sameWords.has(item.word_id))
         return readMix(canonical, {...mix, items})

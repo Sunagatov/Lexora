@@ -317,6 +317,18 @@ it('does not let an older overlapping history request restore a newly reconciled
 const recallWord = (id: number, fields = {}) => ({id, term: `Word ${id}`, knowledge_level: 1, is_active: true,
   language: 'en', translation_entries: ['перевод'], ...fields})
 
+it('attaches the published catalog watermark to a card served offline', async () => {
+  const epoch = 'a'.repeat(32)
+  const readThrough = {revision: '43', checkpoint: 'b'.repeat(32)}
+  vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+  vi.mocked(readReplica).mockResolvedValue({catalogEpoch: epoch, words: [recallWord(1)], cursor: {
+    version: 2, epoch, revision: '42', checkpoint: 'c'.repeat(32), read_through: readThrough,
+  }} as Replica)
+
+  const due = await loadDueRecallWords('en', 'ru', new AbortController().signal)
+  expect(due).toMatchObject([{id: 1, recallCatalogEpoch: epoch, recallCheckpoint: {epoch, ...readThrough}}])
+})
+
 it('uses saved vocabulary and pending answers when the server is reachable', async () => {
   store.attempts = [attempt(1, {occurredAt: new Date().toISOString()})]
   vi.mocked(readReplica).mockResolvedValue({words: [recallWord(1), recallWord(2, {deleted_at: new Date().toISOString()}),
@@ -405,4 +417,32 @@ it('keeps a newer scoped history refresh while still merging other scopes from t
     occurred_at: row.occurredAt, recalled: row.recalled}))})
   await all
   expect(store.attempts).toEqual([{...german, catalogEpoch: catalog, uploaded: true}])
+})
+
+it('keeps legacy answers the server cannot verify and syncs a current checkpoint in the same library', async () => {
+  const epoch = 'a'.repeat(32)
+  const stalePoint = {epoch, revision: '41', checkpoint: 'b'.repeat(32)}
+  const currentPoint = {epoch, revision: '41', checkpoint: 'c'.repeat(32)}
+  const legacy = attempt(1, {catalogEpoch: epoch})
+  const stale = attempt(2, {catalogEpoch: epoch, catalogCheckpoint: stalePoint, wordCreatedAt: '2025-01-01T00:00:00Z'})
+  const current = attempt(3, {catalogEpoch: epoch, catalogCheckpoint: currentPoint, wordCreatedAt: '2025-02-01T00:00:00Z'})
+  store.attempts = [legacy, stale, current]
+  vi.mocked(networkRequest)
+    .mockResolvedValueOnce({accepted_ids: [], discarded_ids: [], unverified_ids: [legacy.id]})
+    .mockRejectedValueOnce(new ApiError(409, 'Catalog mismatch', {code: 'offline_catalog_mismatch'}))
+    .mockResolvedValueOnce({accepted_ids: [current.id], discarded_ids: []})
+
+  await syncRecallAttempts()
+
+  expect(recallSyncStatus()).toMatchObject({pending: 0, failed: 2})
+  expect(await exportPendingRecallAttempts()).toEqual([
+    expect.objectContaining({id: legacy.id, syncError: expect.stringContaining('could not be verified')}),
+    expect.objectContaining({id: stale.id, catalogCheckpoint: stalePoint, syncError: expect.any(String)}),
+  ])
+  const requests = vi.mocked(networkRequest).mock.calls
+  expect(requests.map(([, init]) => sentIds(init))).toEqual([[legacy.id], [stale.id], [current.id]])
+  expect(requests[2][1]?.headers).toMatchObject({
+    'X-Lexora-Catalog-Epoch': epoch, 'X-Lexora-Catalog-Revision': '41', 'X-Lexora-Catalog-Checkpoint': currentPoint.checkpoint,
+  })
+  expect(JSON.parse(String(requests[2][1]?.body)).attempts[0].word_created_at).toEqual(current.wordCreatedAt)
 })

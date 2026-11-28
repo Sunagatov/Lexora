@@ -204,10 +204,13 @@ after successful online verification and ends when a session rejection is observ
 
 - `GET /api/stats/learning/recall` returns attempt history for the selected language pair.
 - `POST /api/stats/learning/recall` accepts up to 100 UUID-keyed outcomes across language pairs.
-  Identical retries return the same acknowledgments. Attempts for permanently removed words
-  are discarded. Local outcomes remain queued until acknowledged.
+  Identical receipt replays are acknowledged. In a journaled catalog, new outcomes are
+  checked against the word's original `word_created_at` and any catalog checkpoint sent
+  with the answer. A changed checkpoint blocks that batch. An answer with missing or
+  mismatched word identity is returned in `unverified_ids` and kept on the device.
+  Verified attempts for permanently removed words are discarded.
 - The Offline screen shows unsent and rejected recall attempts. A rejected attempt is kept
-  for manual retry while valid attempts continue. JSON backups include unsent recall IDs,
+  for manual retry while valid attempts continue. JSON backups include unsent recall IDs and origin evidence,
   and restored attempts wait for the user to resume sync.
   Rejected outcomes are excluded from metrics and due practice and can be discarded
   individually. A full server history read removes purged acknowledged records.

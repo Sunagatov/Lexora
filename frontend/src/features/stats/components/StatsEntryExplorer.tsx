@@ -6,7 +6,7 @@ import {routes} from '@/app/routes'
 import {languagePreferences, subscribeLanguages} from '@/features/languages/api'
 import {PeriodTabs} from '@/features/stats/components/StatsComponents'
 import {RecallPractice} from '@/features/stats/components/RecallPractice'
-import {loadRecallHistory, recallHistoryQueryKey, saveRecallAttempt, summarizeRecallHistory, syncRecallAttempts} from '@/features/stats/model/recallHistory'
+import {loadRecallHistory, recallHistoryQueryKey, saveRecallAttempt, summarizeRecallHistory, syncRecallAttempts, type RecallCard} from '@/features/stats/model/recallHistory'
 import type {StatsEntry, StatsEntryPage} from '@/features/stats/types/statsTypes'
 import {LevelDropdown} from '@/features/words/components/LevelDropdown'
 import {useWordUpdate} from '@/features/words/hooks/useWordUpdate'
@@ -82,14 +82,21 @@ export function StatsEntryExplorer<T extends string>({options, scope, load, load
 }
 
 export function SavedRecallPractice({words, language, translationLanguage, onClose}: {
-  words: Word[]
+  words: RecallCard[]
   language: string
   translationLanguage: string
   onClose: () => void
 }) {
   const client = useQueryClient()
-  return <RecallPractice words={words} onClose={onClose} recordOutcome={async (wordId, recalled, occurredAt) => {
-    await saveRecallAttempt({wordId, recalled, occurredAt, language, translationLanguage})
+  // A background refresh must not replace cards in a practice session already in progress.
+  const [deck] = useState(() => ({words, language, translationLanguage}))
+  return <RecallPractice words={deck.words} onClose={onClose} recordOutcome={async (wordId, recalled, occurredAt) => {
+    const card = deck.words.find(word => word.id === wordId)
+    const created = card?.created_at
+    const wordCreatedAt = wordId > 0 && created && Number.isFinite(Date.parse(created))
+      ? (/(?:Z|[+-]\d{2}:\d{2})$/i.test(created) ? created : `${created}Z`) : undefined
+    await saveRecallAttempt({wordId, recalled, occurredAt, language: deck.language, translationLanguage: deck.translationLanguage,
+      catalogEpoch: card?.recallCatalogEpoch, catalogCheckpoint: card?.recallCheckpoint, wordCreatedAt})
     void client.invalidateQueries({queryKey: recallHistoryQueryKey})
     void syncRecallAttempts().then(() => client.invalidateQueries({queryKey: recallHistoryQueryKey}))
   }} />
