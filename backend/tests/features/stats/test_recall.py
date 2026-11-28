@@ -10,11 +10,14 @@ from sqlalchemy.pool import StaticPool
 
 from app.features.auth.service import create_session
 from app.features.languages.catalog import configure_language
+from app.features.smart_review.model import StudyQueue, StudyQueueItem
 from app.features.stats import recall
 from app.features.stats.recall import RecallBatch
 from app.features.stats.recall_model import RecallAttempt
 from app.features.stats.router import get_recall_attempts, get_recall_due, post_recall_attempts
+from app.features.words.constants import PROGRESS_SOURCE_SMART_REVIEW
 from app.features.words.model import Word, WordTranslation
+from app.features.words.progress import record_level_change
 from app.main import app
 from app.shared.auth import build_csrf_token
 from app.shared.config import settings
@@ -53,6 +56,56 @@ def attempt(word, occurred_at, *, recalled, target="ru"):
 
 def submit(db, *attempts):
     return post_recall_attempts(RecallBatch.model_validate({"attempts": attempts}), db)
+
+
+def test_offline_practice_snapshot_is_private_and_includes_all_scopes(db, auth_db):
+    now = datetime.now(UTC)
+    first = translated_word("word", targets=("ru", "en"))
+    second = translated_word("Wort", language="de")
+    db.add_all([first, second])
+    db.commit()
+    first_id, second_id = first.id, second.id
+    english_recall = attempt(first, now - timedelta(days=2), recalled=True, target="en")
+    german_recall = attempt(second, now - timedelta(days=1), recalled=False)
+    submit(db, english_recall, german_recall)
+    queue = StudyQueue(expires_at=now, total_count=3, completed_count=3, is_active=False)
+    db.add(queue)
+    db.flush()
+    db.add_all([
+        StudyQueueItem(queue_id=queue.id, word_id=first_id, position=0, is_completed=True, completed_at=now - timedelta(days=2)),
+        StudyQueueItem(queue_id=queue.id, word_id=first_id, position=1, is_completed=True, completed_at=now - timedelta(days=1)),
+        StudyQueueItem(queue_id=queue.id, word_id=second_id, position=2, is_completed=True, completed_at=now - timedelta(days=366)),
+    ])
+    record_level_change(db, second_id, 1, 3, PROGRESS_SOURCE_SMART_REVIEW, occurred_at=now - timedelta(hours=1))
+    db.commit()
+
+    def recall_db():
+        with Session(db.get_bind()) as session:
+            yield session
+
+    token = create_session(auth_db)
+    endpoint = "/api/stats/learning/offline-practice"
+    app.dependency_overrides[get_db] = recall_db
+    try:
+        with TestClient(app) as client:
+            assert client.get(endpoint).status_code == 401
+            client.cookies.set("session", token)
+            assert client.get(endpoint).status_code == 403
+            response = client.get(endpoint, headers={
+                "X-CSRF-Token": build_csrf_token(settings.secret_key, token),
+                "X-Lexora-Language": "en",
+                "X-Lexora-Translation-Language": "ru",
+            })
+        assert response.status_code == 200
+        result = response.json()
+        assert result["epoch"] is None
+        assert [item["id"] for item in result["attempts"]] == [english_recall["id"], german_recall["id"]]
+        assert result["mix_reviewed_at"] == {
+            str(first_id): (now - timedelta(days=1)).isoformat(),
+            str(second_id): (now - timedelta(hours=1)).isoformat(),
+        }
+    finally:
+        app.dependency_overrides.pop(get_db, None)
 
 
 def test_recall_post_checks_catalog_header_before_writing(db, auth_db):

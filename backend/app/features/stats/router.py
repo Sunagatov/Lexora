@@ -14,6 +14,7 @@ from app.features.stats.entries import (
 from app.features.stats.recall import (
     RecallBatch,
     get_due_recall_words,
+    get_offline_practice_snapshot,
     get_recall_history,
     save_recall_attempts,
 )
@@ -70,6 +71,11 @@ def get_revisit_practice(db: StatsDB, group: RevisitGroup, page: Annotated[int, 
 @router.get("/learning/recall")
 def get_recall_attempts(db: StatsDB):
     return get_recall_history(db)
+
+
+@router.get("/learning/offline-practice")
+def get_offline_practice(db: StatsDB):
+    return get_offline_practice_snapshot(db)
 
 
 @router.post("/learning/recall")

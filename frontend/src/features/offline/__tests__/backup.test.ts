@@ -1,4 +1,4 @@
-import {parseOfflineBackup} from '../backup'
+import {BackupPassphraseRequired, encryptOfflineBackup, MAX_BACKUP_BYTES, parseOfflineBackup} from '../backup'
 import {changeItem} from '../changes'
 import type {Replica} from '../types'
 
@@ -36,6 +36,13 @@ it('round-trips unsent recall answers while clearing a device-specific rejection
   expect((await parseOfflineBackup(backup(original))).recallAttempts).toEqual([recall])
   await expect(parseOfflineBackup(backup({...original, recallAttempts: [{...recall, wordId: -21}]})))
     .rejects.toThrow('invalid recall attempts')
+})
+
+it('restores a queued recall answer for a word created offline', async () => {
+  const recall = {id: crypto.randomUUID(), wordId: -2, language: 'en', translationLanguage: 'ru',
+    occurredAt: savedAt, recalled: true}
+  const original = {...exportedReplica(), recallAttempts: [recall]}
+  expect((await parseOfflineBackup(backup(original))).recallAttempts).toEqual([recall])
 })
 
 it('can verify the library of a previous cursor-aware backup', async () => {
@@ -83,4 +90,46 @@ it.each([
   const original = exportedReplica()
   modify(original)
   await expect(parseOfflineBackup(backup(original))).rejects.toThrow(message)
+})
+
+const backupPassword = 'fixture passphrase with spaces 🔑'
+
+function readBackupBytes(blob: Blob): Promise<ArrayBuffer> {
+  return new Promise((resolve, reject) => {
+    const read = new FileReader()
+    read.onload = () => resolve(read.result as ArrayBuffer)
+    read.onerror = () => reject(read.error)
+    read.readAsArrayBuffer(blob)
+  })
+}
+
+it('encrypts the backup with fresh salt and IV and restores it only after unlocking', async () => {
+  const {webcrypto} = await vi.importActual<{webcrypto: Crypto}>('node:crypto')
+  vi.stubGlobal('crypto', webcrypto)
+  try {
+    const replica = exportedReplica()
+    replica.words[0].notes = 'private offline note'
+    const first = await encryptOfflineBackup(backup(replica), backupPassword)
+    const second = await encryptOfflineBackup(backup(replica), backupPassword)
+    const firstBytes = await readBackupBytes(first)
+    expect(new TextDecoder().decode(firstBytes)).not.toContain('private offline note')
+    expect(new Uint8Array(firstBytes)).not.toEqual(new Uint8Array(await readBackupBytes(second)))
+    const encryptedFile = new File([first], 'lexora-offline.lexora-backup')
+    await expect(parseOfflineBackup(encryptedFile)).rejects.toBeInstanceOf(BackupPassphraseRequired)
+    await expect(parseOfflineBackup(encryptedFile, 'incorrect password')).rejects.toThrow('Incorrect password or damaged backup')
+    const restored = await parseOfflineBackup(encryptedFile, backupPassword)
+    expect(restored.words).toEqual(replica.words)
+    expect(restored.changes).toEqual(replica.changes)
+
+    const modified = new Uint8Array(firstBytes)
+    modified[modified.length - 1] ^= 1
+    await expect(parseOfflineBackup(new File([modified], 'modified.lexora-backup'), backupPassword))
+      .rejects.toThrow('Incorrect password or damaged backup')
+  } finally { vi.unstubAllGlobals() }
+})
+
+it('rejects oversized files before reading or encrypting them', async () => {
+  const oversized = Object.defineProperty(backup({}), 'size', {value: MAX_BACKUP_BYTES + 1})
+  await expect(parseOfflineBackup(oversized)).rejects.toThrow('128')
+  await expect(encryptOfflineBackup(oversized, backupPassword)).rejects.toThrow('128')
 })

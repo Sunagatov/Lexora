@@ -63,6 +63,13 @@ export function Providers({children}: PropsWithChildren) {
     void refreshRecallSyncStatus()
     window.addEventListener('online', syncRecall)
     window.addEventListener('focus', retryRecall)
+    const recoverOfflineSession = () => {
+      if (window.location.pathname !== routes.login) return
+      void bootstrapSession().then(authenticated => {
+        if (!cancelled && authenticated && window.location.pathname === routes.login) replaceRoute(routes.home)
+      }).catch(() => {})
+    }
+    window.addEventListener('lexora-offline-storage-ready', recoverOfflineSession)
     const recallRetryTimer = window.setInterval(() => {
       if (document.visibilityState === 'visible') retryRecall()
     }, 60_000)
@@ -95,6 +102,7 @@ export function Providers({children}: PropsWithChildren) {
       cancelled = true
       window.removeEventListener('online', syncRecall)
       window.removeEventListener('focus', retryRecall)
+      window.removeEventListener('lexora-offline-storage-ready', recoverOfflineSession)
       window.clearInterval(recallRetryTimer)
     }
   }, [])

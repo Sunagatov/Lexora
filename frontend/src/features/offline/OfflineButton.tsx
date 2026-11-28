@@ -3,6 +3,7 @@ import {createPortal} from 'react-dom'
 import {Link, useLocation} from 'react-router-dom'
 import {routes} from '@/app/routes'
 import {languagePreferences} from '@/features/languages/api'
+import {BackupPasswordDialog} from './BackupPasswordDialog'
 import {recallSyncStatus, subscribeRecallSync, syncRecallAttempts} from '@/features/stats/model/recallHistory'
 import {exportOfflineBackup, offlineStatus, removeOffline, resumeOfflineSync, saveOffline, subscribeOffline, syncOffline} from './offline'
 
@@ -23,6 +24,7 @@ function OfflineDialog({onClose}: {onClose: () => void}) {
   const titleId = useId()
   const dialog = useRef<HTMLDialogElement>(null)
   const [error, setError] = useState('')
+  const [exporting, setExporting] = useState(false)
   const busy = state.busy || recall.busy
   const returnState = location.pathname.startsWith(routes.account) ? location.state : {
     returnTo: location.pathname + location.search + location.hash,
@@ -74,14 +76,15 @@ function OfflineDialog({onClose}: {onClose: () => void}) {
         <button type="button" disabled={busy || !navigator.onLine}
           onClick={() => void run(() => syncRecallAttempts(true))}>Sync recall attempts</button>
       )}
-      {state.saved && <button type="button" disabled={busy} onClick={() => { void run(exportOfflineBackup) }}>Export offline backup</button>}
+      {state.saved && <button type="button" disabled={busy} onClick={() => setExporting(true)}>Export offline backup</button>}
       {state.saved && <button type="button" disabled={busy} onClick={() => {
         if (window.confirm(state.pending || state.stagedRecallCount ? `Remove the saved copy, ${state.pending} unsynced edits and ${state.stagedRecallCount ?? 0} restored recall attempts? Export a backup to keep them.` : 'Remove the offline copy from this device? Server data will be kept.')) {
-          void run(() => removeOffline(state.stagedRecallCount))
+          void run(() => removeOffline(state.stagedRecallCount, state.pending, state.revision))
         }
       }}>Remove saved copy</button>}
       <button type="button" onClick={onClose}>Done</button>
     </div>
+    {exporting && <BackupPasswordDialog mode="export" onSubmit={exportOfflineBackup} onClose={() => setExporting(false)} />}
   </dialog>, document.body)
 }
 

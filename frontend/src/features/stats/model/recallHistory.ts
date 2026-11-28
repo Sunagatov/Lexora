@@ -1,4 +1,4 @@
-import {appendRecallOutcome, deleteOfflineValue, mutateOfflineValue, readOfflineValue, readRecallUploadState, readReplica, RECALL_HISTORY_KEY} from '@/features/offline/storage'
+import {appendRecallOutcome, deleteOfflineValue, mutateOfflineValue, mutateRecallHistoryForCatalog, readOfflineValue, readRecallUploadState, readReplica, RECALL_HISTORY_KEY} from '@/features/offline/storage'
 import {networkRequest} from '@/shared/api/http'
 import {ApiError} from '@/shared/api/apiError'
 import {CSRF_TOKEN_STORAGE_KEY} from '@/shared/auth/storage'
@@ -7,11 +7,14 @@ import type {Word} from '@/features/words/types/wordTypes'
 const DAY_MS = 24 * 60 * 60 * 1000
 const DELAYS = [1, 3, 7, 14, 30]
 const ENDPOINT = '/api/stats/learning/recall'
+const PRACTICE_ENDPOINT = '/api/stats/learning/offline-practice'
 const RECALL_ID_CONFLICT = 'A recall attempt conflicts with one on the server.'
 const RECALL_CATALOG_MISMATCH = 'This recall attempt belongs to a different Lexora library.'
 type RecallSyncState = {pending: number; failed: number; busy: boolean; error?: string}
 const syncListeners = new Set<() => void>()
-const historyRequests = new Map<string, symbol>()
+const historyRequests = new Map<string, number>()
+let historyRequestSequence = 0
+let allHistoryRequest = 0
 let status: RecallSyncState = {pending: 0, failed: 0, busy: false}
 let temporaryError: string | undefined
 let flushing: {epoch: number; promise: Promise<void>} | undefined
@@ -29,6 +32,9 @@ export type RecallAttempt = {
   syncError?: string
 }
 type WireAttempt = {id: string; word_id: number; recalled: boolean; occurred_at: string; language: string; translation_language: string}
+type HistoryResponse = {attempts: WireAttempt[]; epoch?: string | null}
+type OfflinePracticeResponse = HistoryResponse & {mix_reviewed_at: Record<number, string>}
+type RecallScope = (language: string, translation: string) => boolean
 type PendingAttempt = RecallAttempt & {id: string}
 type RecallAcknowledgments = {accepted_ids: string[]; discarded_ids: string[]}
 
@@ -81,7 +87,9 @@ function sameOutcome(left: RecallAttempt, right: RecallAttempt) {
 }
 
 function matchesCatalog(attempt: RecallAttempt, catalogEpoch?: string) {
-  return !catalogEpoch || !attempt.catalogEpoch || attempt.catalogEpoch === catalogEpoch
+  // Legacy pending writes remain recoverable. Old unbound server cache must
+  // never contribute to a different identified library's practice schedule.
+  return !catalogEpoch || attempt.catalogEpoch === catalogEpoch || (!attempt.uploaded && !attempt.catalogEpoch)
 }
 
 function subMillisecondDigits(value: string) {
@@ -207,7 +215,7 @@ export function syncRecallAttempts(forceRetry = false): Promise<void> {
     while (navigator.onLine && epoch === historyEpoch) {
       const {attempts, paused, hasReplica} = await readRecallUploadState()
       if (paused && (hasReplica || !forceRetry)) return
-      const ready = attempts.filter((attempt): attempt is PendingAttempt => !!attempt.id && !attempt.uploaded &&
+      const ready = attempts.filter((attempt): attempt is PendingAttempt => !!attempt.id && attempt.wordId > 0 && !attempt.uploaded &&
         !rejectedCatalogs.has(attempt.catalogEpoch) && (!attempt.syncError || (forceRetry && !retried.has(attempt.id))))
       if (!ready.length) return
       const pending = ready.filter(attempt => attempt.catalogEpoch === ready[0].catalogEpoch).slice(0, 100)
@@ -234,69 +242,96 @@ export function syncRecallAttempts(forceRetry = false): Promise<void> {
 
 export const recallHistoryQueryKey = ['recall-history'] as const
 
-function reconcileHistory(rows: RecallAttempt[], baseline: Map<string, RecallAttempt>, remote: WireAttempt[], catalogEpoch?: string) {
+function reconcileHistory(rows: RecallAttempt[], baseline: Map<string, RecallAttempt>, remote: WireAttempt[],
+  inScope: RecallScope, catalogEpoch?: string) {
   const incoming = new Map<string, RecallAttempt>(remote.map(attempt => [attempt.id, {
     id: attempt.id, wordId: attempt.word_id, recalled: attempt.recalled, occurredAt: attempt.occurred_at,
     language: attempt.language, translationLanguage: attempt.translation_language, uploaded: true,
+    ...(catalogEpoch ? {catalogEpoch} : {}),
   }]))
   const reconciled = new Set<string>()
   for (const row of rows) {
-    if (!row.id || !row.uploaded) continue
+    if (!row.id || !row.uploaded || !inScope(row.language, row.translationLanguage)) continue
     const before = baseline.get(row.id)
     if (before && before.catalogEpoch === row.catalogEpoch && sameOutcome(before, row)) {
       reconciled.add(row.id)
-      const server = incoming.get(row.id)
-      if (server && row.catalogEpoch && matchesCatalog(row, catalogEpoch) && sameOutcome(row, server)) {
-        server.catalogEpoch = row.catalogEpoch
-      }
     } else if (matchesCatalog(row, catalogEpoch)) {
-      incoming.delete(row.id) // Another scope or an acknowledgment newer than this request.
+      incoming.delete(row.id) // An acknowledgment newer than this request.
     }
   }
   return [...rows.flatMap(row => {
-    if (!row.id) return [row]
+    if (!row.id || !inScope(row.language, row.translationLanguage)) return [row]
     if (row.uploaded) return reconciled.has(row.id) ? [] : [row]
     const server = incoming.get(row.id)
     if (!server || !matchesCatalog(row, catalogEpoch) || row.syncError === RECALL_CATALOG_MISMATCH) return [row]
     if (sameOutcome(row, server)) {
-      if (row.catalogEpoch) server.catalogEpoch = row.catalogEpoch
       return []
     }
     return [{...row, syncError: row.syncError ?? RECALL_ID_CONFLICT}]
   }), ...incoming.values()]
 }
 
+function scopeName(language: string, translation: string) { return `${language}:${translation}` }
+
+function withDeadline(milliseconds: number, signal?: AbortSignal) {
+  const deadline = AbortSignal.timeout(milliseconds)
+  return signal ? AbortSignal.any([signal, deadline]) : deadline
+}
+
+async function fetchAndMergeHistory<T extends HistoryResponse>(load: () => Promise<T>, language?: string, translation?: string,
+  expectedEpoch?: string): Promise<T | undefined> {
+  const epoch = historyEpoch
+  const scope = language && translation ? scopeName(language, translation) : undefined
+  const id = ++historyRequestSequence
+  if (scope) historyRequests.set(scope, id)
+  else allHistoryRequest = id
+  const requestedScope: RecallScope = (l, t) => scope === undefined || scopeName(l, t) === scope
+  const currentScope: RecallScope = (l, t) => requestedScope(l, t) && allHistoryRequest <= id
+    && (historyRequests.get(scopeName(l, t)) ?? 0) <= id
+  const obsolete = () => epoch !== historyEpoch || allHistoryRequest > id || (scope && historyRequests.get(scope) !== id)
+
+  const local = await readRecallUploadState()
+  if (obsolete() || local.paused || (expectedEpoch && expectedEpoch !== local.catalogEpoch)) return
+  const response = await load()
+  const serverEpoch = response.epoch ?? undefined
+  if (obsolete() || (local.hasReplica && local.catalogEpoch !== serverEpoch) ||
+    (expectedEpoch && expectedEpoch !== serverEpoch) ||
+    !response.attempts.every(attempt => requestedScope(attempt.language, attempt.translation_language))) return
+  const baseline = new Map(local.attempts.flatMap(row => row.id && row.uploaded && requestedScope(row.language, row.translationLanguage)
+    ? [[row.id, row] as const] : []))
+  const merged = await mutateRecallHistoryForCatalog(local.catalogEpoch, rows => {
+    if (obsolete()) return rows
+    return reconcileHistory(rows, baseline, response.attempts.filter(row => currentScope(row.language, row.translation_language)),
+      currentScope, serverEpoch)
+  })
+  if (!merged || obsolete()) return
+  await refreshRecallSyncStatus()
+  return response
+}
+
+export async function refreshOfflinePractice(signal?: AbortSignal, expectedEpoch?: string) {
+  const response = await fetchAndMergeHistory(() => networkRequest<OfflinePracticeResponse>(PRACTICE_ENDPOINT, {
+    signal: withDeadline(20_000, signal),
+  }), undefined, undefined, expectedEpoch)
+  return response && {mixReviewedAt: response.mix_reviewed_at, epoch: response.epoch ?? undefined}
+}
+
 export async function loadRecallHistory(language: string, translationLanguage: string, signal?: AbortSignal) {
   const epoch = historyEpoch
+  let serverEpoch: string | undefined
   if (navigator.onLine) {
-    const scope = `${language}:${translationLanguage}`
-    const request = Symbol()
-    historyRequests.set(scope, request)
     try {
-      const local = await readRecallUploadState()
-      const baseline = new Map(local.attempts.flatMap(row =>
-        row.id && row.uploaded && row.language === language && row.translationLanguage === translationLanguage
-          ? [[row.id, row] as const] : []))
-      if (epoch !== historyEpoch) return []
-      const response = await networkRequest<{attempts: WireAttempt[]}>(ENDPOINT, {
-        headers: {'X-Lexora-Language': language, 'X-Lexora-Translation-Language': translationLanguage}, signal,
-      })
-      if (epoch !== historyEpoch) return []
-      if (historyRequests.get(scope) === request && response.attempts.every(
-        attempt => attempt.language === language && attempt.translation_language === translationLanguage,
-      )) {
-        await updateAttempts(epoch, rows => historyRequests.get(scope) === request
-          ? reconcileHistory(rows, baseline, response.attempts, local.catalogEpoch) : rows)
-        await refreshRecallSyncStatus()
-      }
+      const response = await fetchAndMergeHistory(() => networkRequest<HistoryResponse>(ENDPOINT, {
+        headers: {'X-Lexora-Language': language, 'X-Lexora-Translation-Language': translationLanguage},
+        signal: withDeadline(12_000, signal),
+      }), language, translationLanguage)
+      serverEpoch = response?.epoch ?? undefined
     } catch (error) {
       if (signal?.aborted) throw error
-    } finally {
-      if (historyRequests.get(scope) === request) historyRequests.delete(scope)
     }
   }
   const {attempts, catalogEpoch} = await readRecallUploadState()
-  return epoch === historyEpoch ? attempts.filter(row => matchesCatalog(row, catalogEpoch)) : []
+  return epoch === historyEpoch ? attempts.filter(row => matchesCatalog(row, catalogEpoch ?? serverEpoch)) : []
 }
 
 function schedule(history: RecallAttempt[], language: string, translationLanguage: string, through = Date.now()) {
@@ -330,31 +365,37 @@ export function summarizeRecallHistory(history: RecallAttempt[], language: strin
 }
 
 export async function loadDueRecallWords(language: string, translationLanguage: 'en' | 'ru', signal: AbortSignal) {
-  if (navigator.onLine) {
-    await syncRecallAttempts()
-    try {
+  // With a saved library, use the same view of pending vocabulary and answers
+  // whether or not the server can accept the waiting writes right now.
+  const online = navigator.onLine
+  const saved = await readReplica().catch(() => undefined)
+  if (online) {
+    if (saved) {
+      void syncRecallAttempts()
+      await loadRecallHistory(language, translationLanguage, signal)
+    }
+    else {
+      await syncRecallAttempts()
       const [words] = await Promise.all([
         networkRequest<Word[]>(`${ENDPOINT}/due`, {
-          headers: {'X-Lexora-Language': language, 'X-Lexora-Translation-Language': translationLanguage}, signal,
+          headers: {'X-Lexora-Language': language, 'X-Lexora-Translation-Language': translationLanguage},
+          signal: withDeadline(12_000, signal),
         }),
         loadRecallHistory(language, translationLanguage, signal),
       ])
       return words.map(word => ({...word, translation_language: translationLanguage,
         translation_entries: word.translation_groups?.[translationLanguage] ??
           (translationLanguage === 'ru' ? word.translation_entries : [])}))
-    } catch (error) {
-      if (signal.aborted) throw error
-      // An already saved library can provide practice if the server cannot be reached.
-      if (!(await readReplica())) throw error
     }
   }
-  const [replica, history] = await Promise.all([readReplica(), readRecallHistory()])
+  signal.throwIfAborted()
+  const [replica, history] = await Promise.all([online ? readReplica() : Promise.resolve(saved), readRecallHistory()])
   const now = Date.now()
   const catalogEpoch = replica?.catalogEpoch ?? replica?.cursor?.epoch
   const currentHistory = history.filter(attempt => matchesCatalog(attempt, catalogEpoch))
   const {words: dates} = schedule(currentHistory, language, translationLanguage, now)
   const candidates = (replica?.words ?? []).filter(word => (word.language ?? 'en') === language &&
-    word.id > 0 && !word.deleted_at && word.is_active && word.knowledge_level !== 5).map(word => ({
+    !word.deleted_at && word.is_active && word.knowledge_level !== 5).map(word => ({
     word, dueAt: dates.get(word.id)?.dueAt,
     translation: word.translation_groups?.[translationLanguage] ?? (translationLanguage === 'ru' ? word.translation_entries : []),
   })).filter(({word, dueAt, translation}) => translation.length > 0 &&

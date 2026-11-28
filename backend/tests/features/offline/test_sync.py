@@ -159,9 +159,9 @@ def test_offline_review_uses_practice_date_after_delayed_sync_and_retry(db, sour
 
 @pytest.mark.parametrize(
     ("source", "client_time_offset"),
-    [("study_list", timedelta(minutes=2)), ("manual", -timedelta(days=2))],
+    [("study_list", timedelta(minutes=2)), ("manual", timedelta(minutes=2))],
 )
-def test_offline_rating_uses_sync_time_for_forward_clock_or_manual_rating(db, source, client_time_offset):
+def test_offline_rating_uses_sync_time_for_forward_clock(db, source, client_time_offset):
     before_sync = datetime.now(UTC)
     edit = change(db, data={"knowledge_level": 4, "progress_source": source},
                   occurred_at=before_sync + client_time_offset)
@@ -592,3 +592,38 @@ def test_offline_routes_require_both_session_and_csrf(db, auth_db):
         assert response.json()["results"][0]["status"] == 200
     finally:
         app.dependency_overrides.pop(get_db, None)
+
+
+def test_manual_ratings_keep_their_original_day(db):
+    occurred_at = datetime.now(UTC) - timedelta(days=3)
+    sync_change(change(db, data={"knowledge_level": 4}, occurred_at=occurred_at), db)
+    assert db.query(WordProgressEvent).one().created_at.replace(tzinfo=UTC) == occurred_at
+
+
+def test_existing_hidden_topic_is_preserved_when_offline_adds_an_active_topic(db):
+    hidden = create_topic(db, TopicCreate(name="Previously hidden topic"))
+    available = create_topic(db, TopicCreate(name="New available topic"))
+    word = db.query(Word).one()
+    word.topics.append(hidden)
+    hidden.deleted_at = datetime.now(UTC)
+    db.commit()
+    edit = change(db, data={"topic_ids": [*word_data(word)["topic_ids"], available.id]})
+    sync_change(edit, db)
+    assert {topic.id for topic in word.topics} == set(edit.data["topic_ids"])
+
+
+def test_empty_translation_group_does_not_conflict_when_deleting(db):
+    word = db.query(Word).one()
+    before = word_data(word)
+    before["translation_groups"]["en"] = []
+    sync_change(change(db, before=before, data={}, action="delete"), db)
+    assert word.deleted_at is not None
+
+
+def test_followup_example_edit_uses_same_canonical_prior_entries(db):
+    word = db.query(Word).one()
+    first = ["Die Straße ist lang.", "Die STRASSE ist lang."]
+    sync_change(change(db, data={"example_entries": first}), db)
+    before = {**word_data(word), "example_entries": first}
+    sync_change(change(db, before=before, data={"example_entries": ["Sie ist breit."]}), db)
+    assert word_data(word)["example_entries"] == ["Sie ist breit."]

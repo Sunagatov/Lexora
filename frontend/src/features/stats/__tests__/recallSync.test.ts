@@ -8,6 +8,7 @@ import {
   loadRecallHistory,
   pendingRecallCount,
   readRecallHistory,
+  refreshOfflinePractice,
   refreshRecallSyncStatus,
   recallSyncStatus,
   saveRecallAttempt,
@@ -32,6 +33,11 @@ vi.mock('@/features/offline/storage', async importOriginal => ({
   readRecallUploadState: async () => ({attempts: store.attempts, paused: store.paused, hasReplica: true, catalogEpoch: store.catalogEpoch}),
   mutateOfflineValue: async (_: string, update: (rows: RecallAttempt[]) => RecallAttempt[]) => {
     store.attempts = update(store.attempts)
+  },
+  mutateRecallHistoryForCatalog: async (expected: string | undefined, update: (rows: RecallAttempt[]) => RecallAttempt[]) => {
+    if (store.paused || store.catalogEpoch !== expected) return false
+    store.attempts = update(store.attempts)
+    return true
   },
   deleteOfflineValue: async () => { store.attempts = [] },
   readReplica: vi.fn(),
@@ -224,7 +230,7 @@ it('keeps an old-catalog attempt pending on an identical server outcome and pres
   const stale = attempt(1, {catalogEpoch: 'old'}), current = attempt(2, {catalogEpoch: 'current'})
   store.attempts = [stale, current]
   store.catalogEpoch = 'current'
-  vi.mocked(networkRequest).mockResolvedValueOnce({attempts: [stale, current].map(row => ({
+  vi.mocked(networkRequest).mockResolvedValueOnce({epoch: 'current', attempts: [stale, current].map(row => ({
     id: row.id, word_id: row.wordId, recalled: row.recalled, occurred_at: row.occurredAt,
     language: row.language, translation_language: row.translationLanguage,
   }))})
@@ -306,4 +312,97 @@ it('does not let an older overlapping history request restore a newly reconciled
     language: removed.language, translation_language: removed.translationLanguage,
   }]})
   expect(await reading).toEqual([])
+})
+
+const recallWord = (id: number, fields = {}) => ({id, term: `Word ${id}`, knowledge_level: 1, is_active: true,
+  language: 'en', translation_entries: ['перевод'], ...fields})
+
+it('uses saved vocabulary and pending answers when the server is reachable', async () => {
+  store.attempts = [attempt(1, {occurredAt: new Date().toISOString()})]
+  vi.mocked(readReplica).mockResolvedValue({words: [recallWord(1), recallWord(2, {deleted_at: new Date().toISOString()}),
+    recallWord(3)]} as Replica)
+  vi.mocked(networkRequest).mockImplementation(async <T>(path: string, init?: RequestInit) => {
+    if (init?.method === 'POST') throw new TypeError('Cannot upload')
+    return (path.endsWith('/due') ? [recallWord(1), recallWord(2), recallWord(3)] : {attempts: []}) as T
+  })
+  const due = await loadDueRecallWords('en', 'ru', new AbortController().signal)
+  expect(due.map(word => word.id)).toEqual([3])
+})
+
+it('offers temporary words for recall and waits for their permanent IDs before uploading', async () => {
+  vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+  vi.mocked(readReplica).mockResolvedValue({words: [recallWord(-1)]} as Replica)
+  const due = await loadDueRecallWords('en', 'ru', new AbortController().signal)
+  expect(due.map(word => word.id)).toEqual([-1])
+  const answer = attempt(1, {wordId: -1, occurredAt: new Date().toISOString()})
+  await saveRecallAttempt(answer)
+  expect(await pendingRecallCount()).toBe(1)
+  vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
+  await syncRecallAttempts()
+  expect(networkRequest).not.toHaveBeenCalled()
+  store.attempts = [{...answer, wordId: 7}]
+  vi.mocked(networkRequest).mockResolvedValue({accepted_ids: [answer.id], discarded_ids: []})
+  await syncRecallAttempts()
+  expect(JSON.parse(String(vi.mocked(networkRequest).mock.calls[0][1]?.body)).attempts[0].word_id).toBe(7)
+  expect(await pendingRecallCount()).toBe(0)
+})
+
+it('tags imported recall history with the server catalog before a replica can change', async () => {
+  const firstCatalog = 'a'.repeat(32), nextCatalog = 'b'.repeat(32)
+  store.catalogEpoch = firstCatalog
+  const oldAnswer = attempt(21, {occurredAt: new Date().toISOString()})
+  vi.mocked(networkRequest).mockResolvedValueOnce({epoch: firstCatalog, attempts: [{id: oldAnswer.id,
+    word_id: 21, language: 'en', translation_language: 'ru', occurred_at: oldAnswer.occurredAt, recalled: true}]})
+  const history = await loadRecallHistory('en', 'ru')
+  expect(history[0].catalogEpoch).toBe(firstCatalog)
+
+  store.catalogEpoch = nextCatalog
+  vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+  vi.mocked(readReplica).mockResolvedValue({catalogEpoch: nextCatalog, words: [recallWord(21)]} as Replica)
+  const due = await loadDueRecallWords('en', 'ru', new AbortController().signal)
+  expect(due.map(word => word.id)).toEqual([21])
+})
+
+it('downloads practice across languages and tracks new outcomes by the identified catalog', async () => {
+  const catalog = 'a'.repeat(32)
+  store.catalogEpoch = catalog
+  const enrolled = [attempt(21), attempt(22, {language: 'de', translationLanguage: 'en'})]
+  vi.mocked(networkRequest).mockResolvedValueOnce({epoch: catalog, mix_reviewed_at: {21: enrolled[0].occurredAt},
+    attempts: enrolled.map(row => ({id: row.id, word_id: row.wordId, language: row.language,
+      translation_language: row.translationLanguage, occurred_at: row.occurredAt, recalled: row.recalled}))})
+  await expect(refreshOfflinePractice(undefined, catalog)).resolves.toEqual({epoch: catalog, mixReviewedAt: {21: enrolled[0].occurredAt}})
+  expect(store.attempts).toEqual(enrolled.map(row => ({...row, catalogEpoch: catalog, uploaded: true})))
+})
+
+it('rejects a practice response if a restored catalog replaced the one that requested it', async () => {
+  const original = 'a'.repeat(32), replacement = 'b'.repeat(32)
+  store.catalogEpoch = original
+  let release!: (response: unknown) => void
+  vi.mocked(networkRequest).mockImplementationOnce(() => new Promise(resolve => { release = resolve }))
+  const refreshing = refreshOfflinePractice(undefined, original)
+  await vi.waitFor(() => expect(networkRequest).toHaveBeenCalledOnce())
+  store.catalogEpoch = replacement
+  store.attempts = [attempt(1, {catalogEpoch: replacement})]
+  release({epoch: original, attempts: [], mix_reviewed_at: {21: '2026-11-27T12:00:00Z'}})
+  await expect(refreshing).resolves.toBeUndefined()
+  expect(store.attempts).toEqual([attempt(1, {catalogEpoch: replacement})])
+})
+
+it('keeps a newer scoped history refresh while still merging other scopes from the practice download', async () => {
+  const catalog = 'a'.repeat(32)
+  store.catalogEpoch = catalog
+  const purged = attempt(1, {catalogEpoch: catalog, uploaded: true})
+  const german = attempt(2, {language: 'de'})
+  store.attempts = [purged]
+  let release!: (response: unknown) => void
+  vi.mocked(networkRequest).mockImplementationOnce(() => new Promise(resolve => { release = resolve }))
+    .mockResolvedValueOnce({epoch: catalog, attempts: []})
+  const all = refreshOfflinePractice(undefined, catalog)
+  await vi.waitFor(() => expect(networkRequest).toHaveBeenCalledOnce())
+  await expect(loadRecallHistory('en', 'ru')).resolves.toEqual([])
+  release({epoch: catalog, mix_reviewed_at: {}, attempts: [purged, german].map(row => ({id: row.id,
+    word_id: row.wordId, language: row.language, translation_language: row.translationLanguage,
+    occurred_at: row.occurredAt, recalled: row.recalled}))})
+  await all
+  expect(store.attempts).toEqual([{...german, catalogEpoch: catalog, uploaded: true}])
 })

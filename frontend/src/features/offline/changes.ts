@@ -1,5 +1,6 @@
 import {languagePreferences} from '@/features/languages/api'
 import {inLanguage} from './collections'
+import {applyTopicDelta} from './queuedChanges'
 import {ApiError} from '@/shared/api/apiError'
 import type {Change, OfflineWord, Replica} from './types'
 
@@ -28,7 +29,8 @@ function checkWord(replica: Replica, word: OfflineWord, original?: OfflineWord) 
   }
 }
 
-export function changeItem(replica: Replica, entity: Change['entity'], action: Change['action'], id: number, data: Record<string, unknown> = {}): unknown {
+export function changeItem(replica: Replica, entity: Change['entity'], action: Change['action'], id: number,
+  data: Record<string, unknown> = {}, options: {baseline?: Record<string, unknown>; topicDelta?: Change['topicDelta']} = {}): unknown {
   data = structuredClone(data)
   if (Array.isArray(data.topic_ids)) data.topic_ids = data.topic_ids.map(id => replica.topicAliases?.[Number(id)] ?? Number(id))
   if (typeof data.parent_topic_id === 'number') data.parent_topic_id = replica.topicAliases?.[data.parent_topic_id] ?? data.parent_topic_id
@@ -52,11 +54,34 @@ export function changeItem(replica: Replica, entity: Change['entity'], action: C
   if (action === 'create') data.language = languagePreferences().language
   if (data.language && data.language !== languagePreferences().language) fail('Language must match the current library.')
   if (action !== 'create' && !current) throw new ApiError(404, 'Item not found in the offline copy.')
-  const change: Change = {id: crypto.randomUUID(), entity, action, entity_id: id, data: structuredClone(data), before: structuredClone(current ?? {}), affected_words: []}
+  const before = structuredClone(current ?? {}) as Record<string, unknown>
+  const wordBeingEdited = entity === 'word' && action === 'update' ? current as OfflineWord : undefined
+  let topicDelta = options.topicDelta
+  const baseline = options.baseline
+  if (wordBeingEdited && baseline && Array.isArray(baseline.topic_ids) && Array.isArray(data.topic_ids)) {
+    const previous = baseline.topic_ids.map(id => replica.topicAliases?.[Number(id)] ?? Number(id))
+    const requested = data.topic_ids as number[]
+    topicDelta = {add: requested.filter(id => !previous.includes(id)), remove: previous.filter(id => !requested.includes(id))}
+  }
+  if (wordBeingEdited && topicDelta) {
+    if (topicDelta.add.length) validateTopics(replica, topicDelta.add)
+    data.topic_ids = applyTopicDelta(wordBeingEdited.topic_ids, topicDelta)
+  }
+  if (wordBeingEdited && baseline) {
+    for (const key of [...Object.keys(data), 'translation_groups', 'explanation_groups']) {
+      if (key in baseline && key !== 'translation_language' && !(key === 'topic_ids' && topicDelta)) {
+        before[key] = structuredClone(baseline[key])
+      }
+    }
+  }
+  const change: Change = {id: crypto.randomUUID(), entity, action, entity_id: id,
+    data: structuredClone(data), before, affected_words: [], ...(topicDelta && {topicDelta})}
   if (entity === 'word' && action === 'delete') change.unsentDelete = true
 
   if (entity === 'word') {
     let word = replica.words.find(w => w.id === id)
+    const currentExplanation = word && {definition: word.definition, notes: word.notes}
+    const currentTranslations = word?.translation_entries ?? []
     if (action === 'create') {
       id = replica.nextId--
       word = {
@@ -75,10 +100,10 @@ export function changeItem(replica: Replica, entity: Change['entity'], action: C
       change.entity_id = id
     } else if (word) {
       if (action === 'update') {
-        if (typeof data.knowledge_level === 'number' && (data.progress_source === 'study_list' || data.progress_source === 'smart_review')) {
+        if (typeof data.knowledge_level === 'number') {
           change.occurred_at = now
         }
-        if (Array.isArray(data.topic_ids)) validateTopics(replica, data.topic_ids as number[])
+        if (Array.isArray(data.topic_ids) && !topicDelta) validateTopics(replica, data.topic_ids as number[])
         const updated = {...word, ...data, updated_at: now} as OfflineWord
         if (updated.term !== word.term) {
           for (const field of ['pronunciation_ipa', 'pronunciation_audio_url', 'transliteration'] as const) {
@@ -111,18 +136,18 @@ export function changeItem(replica: Replica, entity: Change['entity'], action: C
     }
     if (!word) throw new Error('Word not found')
     if (data.translation_language === 'en' && ('definition' in data || 'notes' in data)) {
-      const before = action === 'create' ? {} : change.before
-      word.explanation_groups = {...(word.explanation_groups ?? {ru: {definition: before.definition as string | null, notes: before.notes as string | null}}),
+      const previous = currentExplanation ?? {definition: null, notes: null}
+      word.explanation_groups = {...(word.explanation_groups ?? {ru: previous}),
         en: {...word.explanation_groups?.en, ...Object.fromEntries(['definition', 'notes'].filter(key => key in data).map(key => [key, data[key]]))}}
-      word.definition = (before.definition as string | null) ?? null
-      word.notes = (before.notes as string | null) ?? null
+      word.definition = previous.definition
+      word.notes = previous.notes
     }
     if ((data.translation_language ?? 'ru') === 'ru' && ('definition' in data || 'notes' in data) && word.explanation_groups) {
       word.explanation_groups.ru = {definition: word.definition, notes: word.notes}
     }
     if (Array.isArray(data.translation_entries)) {
       const target = String(data.translation_language ?? 'ru')
-      word.translation_groups = {...(word.translation_groups ?? {ru: action === 'create' ? [] : (change.before.translation_entries as string[] ?? [])}), [target]: data.translation_entries as string[]}
+      word.translation_groups = {...(word.translation_groups ?? {ru: currentTranslations}), [target]: data.translation_entries as string[]}
       word.translation_entries = word.translation_groups.ru ?? []
     }
     word.example_count = word.example_entries.length
@@ -177,11 +202,14 @@ export function changeItem(replica: Replica, entity: Change['entity'], action: C
   return action === 'delete' ? undefined : collection.find(item => item.id === id)
 }
 
-export function remapId(replica: Replica, entity: Change['entity'], temporary: number, actual: number) {
+export function remapId(replica: Replica, entity: Change['entity'], temporary: number, actual: number, createdAt?: string) {
   if (temporary === actual) return
   const remap = (id: number) => id === temporary ? actual : id
   const remapWord = (word: OfflineWord) => {
-    if (entity === 'word') word.id = remap(word.id)
+    if (entity === 'word') {
+      if (word.id === temporary && createdAt) word.created_at = createdAt
+      word.id = remap(word.id)
+    }
     else {
       word.topic_ids = word.topic_ids.map(remap)
       if (word.deleted_via_topic_id) word.deleted_via_topic_id = remap(word.deleted_via_topic_id)
@@ -200,12 +228,14 @@ export function remapId(replica: Replica, entity: Change['entity'], temporary: n
   }))
   replica.topics.forEach(topic => {
     if (entity === 'topic') {
+      if (topic.id === temporary && createdAt) topic.created_at = createdAt
       topic.id = remap(topic.id)
       if (topic.parent_topic_id) topic.parent_topic_id = remap(topic.parent_topic_id)
     }
   })
   replica.changes.forEach(change => {
     if (change.entity === entity) {
+      if (change.entity_id === temporary && createdAt) change.before.created_at = createdAt
       change.entity_id = remap(change.entity_id)
       if (typeof change.before.id === 'number') change.before.id = remap(change.before.id)
     }

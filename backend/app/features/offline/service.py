@@ -49,6 +49,9 @@ class OfflineChange(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+WORD_ENTRY_FIELDS = ("translation_entries", "example_entries", "synonym_entries", "antonym_entries", "collocation_entries")
+
+
 RevisionId = Annotated[str, Field(pattern=r"^[1-9][0-9]{0,14}$")]
 # An empty digest asks for a fresh copy while still tracking permanent removal.
 RevisionDigest = Annotated[str, Field(pattern=r"^(?:[a-f0-9]{64})?$")]
@@ -150,6 +153,23 @@ def comparable(data: dict) -> dict:
     if "translation_entries" in data:
         result.setdefault("translation_groups", {"ru": data["translation_entries"]})
         result.setdefault("explanation_groups", {"ru": {"definition": data.get("definition"), "notes": data.get("notes")}})
+    for field in WORD_ENTRY_FIELDS:
+        if isinstance(result.get(field), list) and all(isinstance(value, str) for value in result[field]):
+            result[field] = clean_word_entries(result[field])
+    if isinstance(result.get("translation_groups"), dict):
+        result["translation_groups"] = {
+            key: clean_word_entries(values) for key, values in result["translation_groups"].items()
+            if isinstance(values, list) and values and all(isinstance(value, str) for value in values)
+        }
+        result["translation_groups"] = {key: values for key, values in result["translation_groups"].items() if values}
+    if isinstance(result.get("explanation_groups"), dict):
+        result["explanation_groups"] = {
+            key: {field: values.get(field) for field in ("definition", "notes")}
+            for key, values in result["explanation_groups"].items() if isinstance(values, dict)
+        }
+        result["explanation_groups"] = {
+            key: values for key, values in result["explanation_groups"].items() if any(values.values())
+        }
     result["deleted_at"] = bool(result.get("deleted_at"))
     if "topic_ids" in result:
         # Saved copies created before Favorites existed omit its false default.
@@ -165,7 +185,7 @@ def _desired_update_values(payload: WordUpdate | TopicUpdate) -> dict:
             desired["slug"] = slugify(payload.slug, max_len=TOPIC_SLUG_MAX_LEN) or payload.slug
         return desired
 
-    for field in ("translation_entries", "example_entries", "synonym_entries", "antonym_entries", "collocation_entries"):
+    for field in WORD_ENTRY_FIELDS:
         if field in desired:
             desired[field] = clean_word_entries(desired[field] or [])
     if "confusable_entries" in desired:
@@ -240,7 +260,9 @@ def _check_before(
     raise HTTPException(409, message)
 
 
-def apply_change(db: Session, change: OfflineChange, *, include_conflict_details: bool = False) -> dict:
+def apply_change(
+    db: Session, change: OfflineChange, *, include_conflict_details: bool = False, require_identity: bool = False
+) -> dict:
     # Preserve hashes for retries of changes accepted before clients sent study time.
     exclude = {"occurred_at"} if change.occurred_at is None else None
     request_hash = hashlib.sha256(
@@ -285,6 +307,16 @@ def apply_change(db: Session, change: OfflineChange, *, include_conflict_details
                 409,
                 "This item no longer exists on the server. Offline edits remain on this device.",
             )
+        if require_identity:
+            raw_created = change.before.get("created_at")
+            try:
+                previous_created = datetime.fromisoformat(raw_created) if isinstance(raw_created, str) else None
+            except ValueError:
+                previous_created = None
+            name_key = "term" if is_word else "name"
+            if (previous_created is None or previous_created.tzinfo is None or previous_created != item.created_at
+                or change.before.get(name_key) != getattr(item, name_key)):
+                raise HTTPException(409, "This older offline edit cannot be matched to the original item. Local changes are preserved.")
         update = None
         if change.action == "update":
             update = (WordUpdate if is_word else TopicUpdate).model_validate(change.data)
@@ -293,15 +325,20 @@ def apply_change(db: Session, change: OfflineChange, *, include_conflict_details
             if update.language is not None and update.language != item.language:
                 raise HTTPException(400, "Words cannot be moved between languages")
             if "topic_ids" in fields and update.topic_ids is not None:
-                assert_topics_exist(db, update.topic_ids)
+                existing = {topic.id: topic.deleted_at is None for topic in item.topics}
+                added = [topic_id for topic_id in update.topic_ids if topic_id not in existing]
+                if added:
+                    assert_topics_exist(db, added)
+                if not added and not any(existing[topic_id] for topic_id in update.topic_ids):
+                    raise HTTPException(409, "A word must belong to at least one active topic")
             occurred_at = None
+            if update.knowledge_level is not None and change.occurred_at is not None:
+                occurred_at = min(change.occurred_at.astimezone(UTC), datetime.now(UTC))
             if update.knowledge_level is not None and update.progress_source in (
                 PROGRESS_SOURCE_STUDY_LIST, PROGRESS_SOURCE_SMART_REVIEW
             ):
                 # A separate study operation is an attempt, even when the rating already matches.
                 fields.add("knowledge_level")
-                if change.occurred_at is not None:
-                    occurred_at = min(change.occurred_at.astimezone(UTC), datetime.now(UTC))
             if fields:
                 word_update = WordUpdate.model_validate(update.model_dump(
                     include=fields | {"progress_source", "translation_language"}, exclude_unset=True,

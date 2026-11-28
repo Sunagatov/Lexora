@@ -1,4 +1,5 @@
-import type {Replica} from './types'
+import {ORPHAN_RECALL_ERROR} from './types'
+import type {OfflineWord, Replica} from './types'
 import type {RecallAttempt} from '@/features/stats/model/recallHistory'
 
 const DATABASE = 'lexora-offline-v1'
@@ -6,18 +7,29 @@ const MIX_PROGRESS = 'mix-progress'
 export const RECALL_HISTORY_KEY = 'recall-history-v1'
 const RECALL_RESTORE_PAUSED = 'recall-restore-paused'
 const CATALOG_EPOCH = 'catalog-epoch'
+const WORD_UPDATES = 'word-updates'
+const WORD_ALIASES = 'word-aliases'
 type MixProgress = {completed: number; total: number}
 type MixProgressByLanguage = Record<string, MixProgress>
 let database: Promise<IDBDatabase> | undefined
 
 function open() {
-  database ??= new Promise<IDBDatabase>((resolve, reject) => {
+  if (database) return database
+  const opening = new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open(DATABASE, 1)
     request.onupgradeneeded = () => request.result.createObjectStore('data')
-    request.onsuccess = () => resolve(request.result)
+    request.onsuccess = () => {
+      const db = request.result
+      const forget = () => { if (database === opening) database = undefined }
+      db.onclose = forget
+      db.onversionchange = () => { forget(); db.close() }
+      resolve(db)
+    }
     request.onerror = () => reject(request.error)
   })
-  return database
+  database = opening
+  void opening.catch(() => { if (database === opening) database = undefined })
+  return opening
 }
 
 export async function readReplica(): Promise<Replica | undefined> {
@@ -28,7 +40,13 @@ export async function readReplica(): Promise<Replica | undefined> {
     const replica = store.get('replica')
     const mix = store.get('mix-state')
     const sync = store.get('sync-state')
-    tx.oncomplete = () => resolve(replica.result ? {...replica.result, ...sync.result, ...mix.result} : undefined)
+    const updates = store.get(WORD_UPDATES)
+    tx.oncomplete = () => {
+      const saved: Replica | undefined = replica.result
+      if (!saved) { resolve(undefined); return }
+      const words = updates.result ? saved.words.map(word => updates.result[word.id] ?? word) : saved.words
+      resolve({...saved, ...sync.result, ...mix.result, words})
+    }
     tx.onerror = () => reject(tx.error)
     tx.onabort = () => reject(tx.error ?? new Error('Could not read offline data'))
   })
@@ -67,6 +85,7 @@ export function initializeMixProgress(replica: Replica) {
     entry.onsuccess = () => {
       if (entry.result === undefined) store.put(mixProgress(replica), MIX_PROGRESS)
     }
+    if (replica.wordAliases) store.put(replica.wordAliases, WORD_ALIASES)
     const epoch = replica.catalogEpoch ?? replica.cursor?.epoch
     if (epoch) {
       const existing = store.get(CATALOG_EPOCH)
@@ -87,7 +106,7 @@ export function mergeRestoredRecall(rows: RecallAttempt[], attempts: RecallAttem
   return merged.length > rows.length ? merged : rows
 }
 
-export function writeReplica(replica?: Replica, restoredRecall?: RecallAttempt[]): Promise<void> {
+export function writeReplica(replica?: Replica, restoredRecall?: RecallAttempt[], remappedWords?: Map<number, number>, discardedWordId?: number): Promise<void> {
   return updateData(store => {
     if (replica) {
       store.put(replica, 'replica')
@@ -98,27 +117,52 @@ export function writeReplica(replica?: Replica, restoredRecall?: RecallAttempt[]
     }
     store.delete('mix-state')
     store.delete('sync-state')
+    store.delete(WORD_UPDATES)
+    if (replica?.wordAliases) store.put(replica.wordAliases, WORD_ALIASES)
+    else store.delete(WORD_ALIASES)
     const epoch = replica?.catalogEpoch ?? replica?.cursor?.epoch
     if (epoch) store.put(epoch, CATALOG_EPOCH)
     else store.delete(CATALOG_EPOCH)
     if (replica?.restorePaused) store.put(true, RECALL_RESTORE_PAUSED)
     else store.delete(RECALL_RESTORE_PAUSED)
-    if (restoredRecall?.length) {
+    if (restoredRecall?.length || remappedWords?.size || discardedWordId || !replica) {
       const request = store.get(RECALL_HISTORY_KEY)
-      request.onsuccess = () => store.put(mergeRestoredRecall(request.result ?? [],
-        restoredRecall.map(attempt => ({...attempt, catalogEpoch: attempt.catalogEpoch ?? epoch}))), RECALL_HISTORY_KEY)
+      request.onsuccess = () => {
+        const existing: RecallAttempt[] = request.result ?? []
+        const rows = existing.map(attempt => {
+          if (attempt.wordId < 0 && (!replica || attempt.wordId === discardedWordId)) {
+            return {...attempt, syncError: ORPHAN_RECALL_ERROR}
+          }
+          const id = remappedWords?.get(attempt.wordId)
+          if (!id || (attempt.catalogEpoch && attempt.catalogEpoch !== epoch)) return attempt
+          return {...attempt, wordId: id, catalogEpoch: attempt.catalogEpoch ?? epoch}
+        })
+        store.put(mergeRestoredRecall(rows, (restoredRecall ?? []).map(attempt =>
+          ({...attempt, catalogEpoch: attempt.catalogEpoch ?? epoch}))), RECALL_HISTORY_KEY)
+      }
     }
   })
 }
 
+function putSyncState(store: IDBObjectStore, replica: Replica) {
+  const {changes, cursor, backupCursor, refreshDraft, catalogEpoch, forceWordIds, forceTopicIds, revisions, revision, savedAt, public_config, blockedChanges, refreshPending} = replica
+  store.put({changes, cursor, backupCursor, refreshDraft, catalogEpoch, forceWordIds, forceTopicIds, revisions, revision,
+    savedAt, public_config, blockedChanges, refreshPending}, 'sync-state')
+  const epoch = catalogEpoch ?? cursor?.epoch
+  if (epoch) store.put(epoch, CATALOG_EPOCH)
+  else store.delete(CATALOG_EPOCH)
+}
+
 export function writeSyncState(replica: Replica): Promise<void> {
-  const {changes, cursor, catalogEpoch, forceWordIds, forceTopicIds, revisions, revision, savedAt, public_config, blockedChanges, refreshPending} = replica
+  return updateData(store => putSyncState(store, replica))
+}
+
+// A rating or favorite changes a single cached word and its upload journal.
+export function writeWordState(replica: Replica, word: OfflineWord): Promise<void> {
   return updateData(store => {
-    store.put({changes, cursor, catalogEpoch, forceWordIds, forceTopicIds, revisions, revision,
-      savedAt, public_config, blockedChanges, refreshPending}, 'sync-state')
-    const epoch = catalogEpoch ?? cursor?.epoch
-    if (epoch) store.put(epoch, CATALOG_EPOCH)
-    else store.delete(CATALOG_EPOCH)
+    const entry = store.get(WORD_UPDATES)
+    entry.onsuccess = () => store.put({...entry.result, [word.id]: word}, WORD_UPDATES)
+    putSyncState(store, replica)
   })
 }
 
@@ -149,12 +193,13 @@ export async function appendRecallOutcome(value: RecallAttempt, exists: (item: R
       paused = hold.result === true
       if (paused) return
       const epoch = store.get(CATALOG_EPOCH)
-      epoch.onsuccess = () => {
-        const request = store.get(RECALL_HISTORY_KEY)
-        request.onsuccess = () => {
-          const attempts: RecallAttempt[] = request.result ?? []
-          if (!attempts.some(exists)) store.put([...attempts, {...value, catalogEpoch: epoch.result}], RECALL_HISTORY_KEY)
-        }
+      const aliases = store.get(WORD_ALIASES)
+      const request = store.get(RECALL_HISTORY_KEY)
+      request.onsuccess = () => {
+        const attempts: RecallAttempt[] = request.result ?? []
+        const wordId = aliases.result?.[value.wordId] ?? value.wordId
+        const alreadySaved = attempts.some(row => row.wordId === wordId && exists({...row, wordId: value.wordId}))
+        if (!alreadySaved) store.put([...attempts, {...value, wordId, catalogEpoch: epoch.result}], RECALL_HISTORY_KEY)
       }
     }
   })
@@ -170,6 +215,24 @@ export function mutateOfflineValue<T>(key: string, update: (items: T[]) => T[]) 
       if (updated !== items) store.put(updated, key)
     }
   })
+}
+
+export async function mutateRecallHistoryForCatalog(expectedCatalogEpoch: string | undefined,
+  update: (rows: RecallAttempt[]) => RecallAttempt[]): Promise<boolean> {
+  let accepted = false
+  await updateData(store => {
+    const epoch = store.get(CATALOG_EPOCH)
+    const paused = store.get(RECALL_RESTORE_PAUSED)
+    const request = store.get(RECALL_HISTORY_KEY)
+    request.onsuccess = () => {
+      if (epoch.result !== expectedCatalogEpoch || paused.result === true) return
+      accepted = true
+      const rows: RecallAttempt[] = request.result ?? []
+      const changed = update(rows)
+      if (changed !== rows) store.put(changed, RECALL_HISTORY_KEY)
+    }
+  })
+  return accepted
 }
 
 export function deleteOfflineValue(key: string) {

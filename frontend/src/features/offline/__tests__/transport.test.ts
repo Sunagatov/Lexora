@@ -22,9 +22,10 @@ vi.mock('../storage', async importOriginal => ({
   readRecallUploadState: async () => ({attempts: [], paused: false, hasReplica: !!fake.replica}),
   mutateOfflineValue: async () => {},
   writeReplica: async (replica: Replica) => { fake.write(); fake.replica = structuredClone(replica) },
-  writeSyncState: async ({changes, cursor, catalogEpoch, forceWordIds, forceTopicIds, revisions, revision, savedAt, public_config, blockedChanges, refreshPending}: Replica) => {
+  writeWordState: async (replica: Replica) => { fake.replica = structuredClone(replica) },
+  writeSyncState: async ({changes, cursor, backupCursor, refreshDraft, catalogEpoch, forceWordIds, forceTopicIds, revisions, revision, savedAt, public_config, blockedChanges, refreshPending}: Replica) => {
     fake.writeSync()
-    Object.assign(fake.replica!, structuredClone({changes, cursor, catalogEpoch, forceWordIds, forceTopicIds, revisions, revision,
+    Object.assign(fake.replica!, structuredClone({changes, cursor, backupCursor, refreshDraft, catalogEpoch, forceWordIds, forceTopicIds, revisions, revision,
       savedAt, public_config, blockedChanges, refreshPending}))
   },
   writeMixState: async ({mixes, mixReviewedAt, nextId}: Replica) => {
@@ -77,7 +78,7 @@ it('saves the library in the packaged iOS app without a service worker', async (
   fake.network.mockResolvedValueOnce(structuredClone(fake.replica!)).mockResolvedValueOnce(undefined)
   await offline.saveOffline()
   expect(offline.offlineStatus()).toMatchObject({saved: true, words: 1})
-  expect(fake.network.mock.calls.map(([path]) => path)).toEqual(['/api/offline/snapshot?include_revisions=true&include_cursor=true', '/api/smart-review'])
+  expect(fake.network.mock.calls.map(([path]) => path)).toEqual(['/api/offline/snapshot?include_revisions=true&include_cursor=true&cursor_version=2', '/api/smart-review'])
 })
 
 it('opens a saved iOS library immediately when the phone is offline', async () => {
@@ -138,7 +139,7 @@ it('merges changed records and purges while keeping the authoritative revision i
   vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
   fake.network.mockImplementation(async (path: string, init: RequestInit) => {
     if (path === '/auth/session') return {csrf_token: 'test-only'}
-    if (path === '/api/offline/delta?include_cursor=true') {
+    if (path === '/api/offline/delta?include_cursor=true&cursor_version=2') {
       expect(JSON.parse(String(init.body))).toEqual(latest.revisions)
       return {version: 1, words: [{...latest.words[0], term: 'updated'}], topics: [],
         removed_word_ids: [22], removed_topic_ids: [],
@@ -150,7 +151,7 @@ it('merges changed records and purges while keeping the authoritative revision i
   expect(fake.replica?.words.map(({id, term}) => [id, term])).toEqual([[21, 'updated']])
   expect(fake.replica?.topics.map(topic => topic.id)).toEqual([5])
   expect(fake.replica?.revisions).toEqual({version: 1, word_hashes: {'21': 'new'}, topic_hashes: {'5': 'retained'}})
-  expect(fake.network.mock.calls.map(([path]) => path)).toEqual(['/auth/session', '/api/offline/delta?include_cursor=true'])
+  expect(fake.network.mock.calls.map(([path]) => path)).toEqual(['/auth/session', '/api/offline/delta?include_cursor=true&cursor_version=2'])
 })
 
 it('uses the catalog cursor and requests the canonical word after an accepted edit', async () => {
@@ -165,7 +166,7 @@ it('uses the catalog cursor and requests the canonical word after an accepted ed
   fake.network.mockImplementation(async (path: string, init: RequestInit) => {
     if (path === '/auth/session') return {csrf_token: 'test-only'}
     if (path === '/api/offline/changes') return {entity_id: 21}
-    expect(path).toBe('/api/offline/cursor')
+    expect(path).toBe('/api/offline/cursor?cursor_version=2')
     expect(JSON.parse(String(init.body))).toEqual({cursor, force_word_ids: [21], force_topic_ids: []})
     return {version: 1, cursor: {...cursor, revision: '12'},
       words: [{...fake.replica!.words[0], term: 'canonical'}], topics: [],
@@ -176,7 +177,7 @@ it('uses the catalog cursor and requests the canonical word after an accepted ed
   expect(fake.replica!.words).toMatchObject([{id: 21, term: 'canonical', knowledge_level: 4}])
   expect(fake.replica!.cursor?.revision).toBe('12')
   expect(fake.replica!.forceWordIds).toBeUndefined()
-  expect(fake.network.mock.calls.map(([path]) => path)).toEqual(['/auth/session', '/api/offline/changes', '/api/offline/cursor'])
+  expect(fake.network.mock.calls.map(([path]) => path)).toEqual(['/auth/session', '/api/offline/changes', '/api/offline/cursor?cursor_version=2'])
 })
 
 it('uploads independent words in one request and keeps a rejected word without blocking the rest', async () => {
@@ -192,7 +193,7 @@ it('uploads independent words in one request and keeps a rejected word without b
   vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
   fake.network.mockImplementation(async (path: string, init: RequestInit) => {
     if (path === '/auth/session') return {csrf_token: 'test-only'}
-    if (path === '/api/offline/cursor') return {version: 1, cursor: {...fake.replica!.cursor, revision: '2'},
+    if (path === '/api/offline/cursor?cursor_version=2') return {version: 1, cursor: {...fake.replica!.cursor, revision: '2'},
       words: [{...fake.replica!.words[0], knowledge_level: 3},
         {...fake.replica!.words[1], term: 'independent server change'}], topics: [], removed_word_ids: [], removed_topic_ids: []}
     expect(path).toBe('/api/offline/changes/batch')
@@ -340,7 +341,7 @@ it.each(['server', 'device'] as const)('resolves a queued conflict using the %s 
   const fields = [{field: 'knowledge_level', before: 1, device: 4, server: 2}]
   fake.network.mockImplementation(async (path: string, init: RequestInit) => {
     if (path === '/auth/session') return {csrf_token: 'test-only'}
-    if (path === '/api/offline/snapshot?include_revisions=true&include_cursor=true') {
+    if (path === '/api/offline/snapshot?include_revisions=true&include_cursor=true&cursor_version=2') {
       return {version: 1, words: [serverWord], topics: []}
     }
     expect(path).toBe('/api/offline/changes')
@@ -384,7 +385,7 @@ it('restores a backup locally and waits for explicit sync, while protecting curr
   expect(fake.network).not.toHaveBeenCalled()
   fake.network.mockResolvedValueOnce({version: 1, words: backup.words, topics: backup.topics})
   await offline.resumeOfflineSync()
-  expect(fake.network.mock.calls.map(([path]) => path)).toEqual(['/api/offline/snapshot?include_revisions=true&include_cursor=true'])
+  expect(fake.network.mock.calls.map(([path]) => path)).toEqual(['/api/offline/snapshot?include_revisions=true&include_cursor=true&cursor_version=2'])
   expect(offline.offlineStatus().restorePaused).toBeUndefined()
 })
 
@@ -451,7 +452,7 @@ it('clears saved data after all-device revocation succeeds', async () => {
   fake.network.mockResolvedValueOnce({ok: true})
   await request('/auth/logout-all', {method: 'POST'})
   expect(fake.replica).toBeUndefined()
-  expect(fake.network).toHaveBeenCalledWith('/auth/logout-all', {method: 'POST'})
+  expect(fake.network).toHaveBeenCalledWith('/auth/logout-all', {method: 'POST', signal: expect.any(AbortSignal)})
 })
 
 it('does not claim all devices are signed out when the network is unavailable', async () => {
@@ -470,7 +471,7 @@ it('copies the current practice set and its progress when saving all words offli
   const snapshot = structuredClone(fake.replica!)
   const mix: StudyQueue = {id: 40, generated_at: new Date().toISOString(), expires_at: new Date(Date.now() + 86_400_000).toISOString(), is_active: true,
     total_count: 1, completed_count: 1, items: [{id: 50, word_id: -2, position: 0, word: snapshot.words[0], is_completed: true, completed_at: '2026-10-17'}]}
-  fake.network.mockImplementation(async (path: string) => path === '/api/offline/snapshot?include_revisions=true&include_cursor=true' ? snapshot : mix)
+  fake.network.mockImplementation(async (path: string) => path === '/api/offline/snapshot?include_revisions=true&include_cursor=true&cursor_version=2' ? snapshot : mix)
   await offline.saveOffline()
   expect(fake.replica!.mixes!.en).toEqual(mix)
   const savedMix = await request('/api/smart-review') as StudyQueue
@@ -526,7 +527,7 @@ it('retains an unchanged operation after a lost response, then remaps dependenci
   let dropped = false
   fake.network.mockImplementation(async (path: string, init: RequestInit) => {
     if (path === '/auth/session') return {csrf_token: 'test-only'}
-    if (path === '/api/offline/snapshot?include_revisions=true&include_cursor=true') return {version: 1, words: fake.replica!.words, topics: fake.replica!.topics}
+    if (path === '/api/offline/snapshot?include_revisions=true&include_cursor=true&cursor_version=2') return {version: 1, words: fake.replica!.words, topics: fake.replica!.topics}
     sent.push(String(init.body))
     const edit = JSON.parse(String(init.body))
     if (!dropped) { dropped = true; throw new TypeError('Response lost after server commit') }
@@ -551,13 +552,13 @@ it.each(['study_list', 'smart_review'])('retries a saved %s rating with its orig
   expect(recordedAt).toEqual(expect.stringMatching(/^\d{4}-\d{2}-\d{2}T.*Z$/))
   expect(recordedAt).toBe(fake.replica!.words[0].updated_at)
   await request('/api/words/2', {method: 'PUT', body: JSON.stringify({knowledge_level: 4})})
-  expect(fake.replica!.changes[1]).not.toHaveProperty('occurred_at')
+  expect(fake.replica!.changes[1].occurred_at).toBeDefined()
 
   vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
   const sent: string[] = []
   fake.network.mockImplementation(async (path: string, init: RequestInit) => {
     if (path === '/auth/session') return {csrf_token: 'test-only'}
-    if (path === '/api/offline/snapshot?include_revisions=true&include_cursor=true') return {version: 1, words: fake.replica!.words, topics: fake.replica!.topics}
+    if (path === '/api/offline/snapshot?include_revisions=true&include_cursor=true&cursor_version=2') return {version: 1, words: fake.replica!.words, topics: fake.replica!.topics}
     sent.push(String(init.body))
     if (sent.length === 1) throw new TypeError('Response lost after server commit')
     return {entity_id: 2}
@@ -620,7 +621,7 @@ it.each([
   fake.network.mockImplementation(async (path: string) => {
     if (path === '/auth/session') return {csrf_token: 'test-only'}
     if (path === '/api/offline/changes') return {entity_id: -2}
-    if (path === '/api/offline/snapshot?include_revisions=true&include_cursor=true') return {version: 1, words: fake.replica!.words, topics: fake.replica!.topics}
+    if (path === '/api/offline/snapshot?include_revisions=true&include_cursor=true&cursor_version=2') return {version: 1, words: fake.replica!.words, topics: fake.replica!.topics}
     if (path === '/api/preferences') return {...DEFAULT_PREFERENCES, page_size: 100}
     throw new Error(`Unexpected path: ${path}`)
   })
@@ -647,7 +648,7 @@ it('keeps local edits responsive during a slow snapshot and never overwrites tho
   let firstSnapshot = true
   fake.network.mockImplementation(async (path: string, init: RequestInit) => {
     if (path === '/auth/session') return {csrf_token: 'test-only'}
-    if (path === '/api/offline/snapshot?include_revisions=true&include_cursor=true') {
+    if (path === '/api/offline/snapshot?include_revisions=true&include_cursor=true&cursor_version=2') {
       const copy = structuredClone(server)
       if (firstSnapshot) { firstSnapshot = false; snapshotStarted(); await slowSnapshot }
       return copy
@@ -681,7 +682,7 @@ it('retains a second local edit made while the first change is uploading', async
   const beforeLevels: number[] = []
   fake.network.mockImplementation(async (path: string, init: RequestInit) => {
     if (path === '/auth/session') return {csrf_token: 'test-only'}
-    if (path === '/api/offline/snapshot?include_revisions=true&include_cursor=true') return structuredClone(fake.replica)
+    if (path === '/api/offline/snapshot?include_revisions=true&include_cursor=true&cursor_version=2') return structuredClone(fake.replica)
     const edit = JSON.parse(String(init.body))
     beforeLevels.push(edit.before.knowledge_level)
     if (beforeLevels.length === 1) { uploadStarted(); await slowUpload }
@@ -722,4 +723,67 @@ it('preserves a newly completed practice item while refreshing the saved vocabul
   } finally { releaseSnapshot(); await syncing; await completing }
   expect(fake.replica!.mixes!.en.completed_count).toBe(1)
   expect(snapshots).toBe(1)
+})
+
+it('keeps an edit saved after the removal confirmation', async () => {
+  const {request, offline} = await setup()
+  let release!: () => void
+  fake.lock = new Promise<void>(resolve => { release = resolve })
+  const status = offline.offlineStatus()
+  const edited = request('/api/words/-2', {method: 'PUT', body: '{"knowledge_level":4}'})
+  const removed = offline.removeOffline(status.stagedRecallCount, status.pending, status.revision)
+  release()
+  await expect(edited).resolves.toMatchObject({knowledge_level: 4})
+  await expect(removed).rejects.toThrow('New offline edits were saved')
+  expect(fake.replica?.changes).toHaveLength(1)
+})
+
+it('resumes an interrupted catalog refresh from the last persisted page', async () => {
+  const {offline} = await setup(true)
+  const {remapId} = await import('../changes')
+  remapId(fake.replica!, 'topic', -1, 1)
+  remapId(fake.replica!, 'word', -2, 21)
+  const epoch = 'a'.repeat(32)
+  const start = {version: 2, epoch, revision: '1', checkpoint: 'b'.repeat(32)} as const
+  const page = {...start, revision: '2', after: {kind: 'word', id: 21}} as const
+  const final = {...start, revision: '3'}
+  fake.replica!.catalogEpoch = epoch
+  fake.replica!.cursor = start
+  const before = fake.replica!.savedAt
+  const words = structuredClone(fake.replica!.words)
+  let calls = 0
+  fake.network.mockImplementation(async (path: string, init: RequestInit) => {
+    if (path === '/auth/session') return {csrf_token: 'test-only'}
+    if (path !== '/api/offline/cursor') throw new TypeError('Optional practice endpoint unavailable')
+    const request = JSON.parse(String(init.body))
+    if (++calls === 1) {
+      expect(request.cursor).toEqual(start)
+      return {version: 1, words, topics: [], removed_word_ids: [], removed_topic_ids: [], cursor: page, has_more: true}
+    }
+    expect(request.cursor).toEqual(page)
+    if (calls === 2) throw new TypeError('Connection interrupted between pages')
+    return {version: 1, words, topics: [], removed_word_ids: [], removed_topic_ids: [], cursor: final, has_more: false}
+  })
+  await offline.syncOffline(true)
+  expect(fake.replica).toMatchObject({cursor: start, refreshDraft: {cursor: page}, savedAt: before, refreshPending: true})
+  await offline.syncOffline(true)
+  expect(fake.replica!.cursor).toEqual(final)
+  expect(fake.replica!.refreshPending).toBeUndefined()
+})
+
+it('preserves verified Daily Mix progress when resuming an older backup from the same library', async () => {
+  const {offline, request} = await setup()
+  const {remapId} = await import('../changes')
+  remapId(fake.replica!, 'topic', -1, 1)
+  remapId(fake.replica!, 'word', -2, 21)
+  const mix = await request('/api/smart-review') as StudyQueue
+  await request(`/api/smart-review/items/${mix.items[0].id}/complete`, {method: 'POST'})
+  const backup = structuredClone(fake.replica!)
+  backup.mixReviewedAt = {21: new Date().toISOString()}
+  await offline.restoreOfflineBackup(backup)
+  vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
+  fake.network.mockResolvedValueOnce({version: 1, words: backup.words, topics: backup.topics})
+  await offline.resumeOfflineSync()
+  expect(fake.replica!.mixes!.en.completed_count).toBe(1)
+  expect(fake.replica!.mixReviewedAt).toEqual(backup.mixReviewedAt)
 })

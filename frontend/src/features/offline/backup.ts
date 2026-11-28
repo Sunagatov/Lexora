@@ -1,9 +1,12 @@
 import type {StudyQueue} from '@/features/smart-review/types/studyQueueTypes'
 import {LEARNING_LANGUAGES} from '@/features/languages/api'
 import type {RecallAttempt} from '@/features/stats/model/recallHistory'
-import type {Change, OfflineBackup, OfflineTopic, OfflineWord, Replica} from './types'
+import {ORPHAN_RECALL_ERROR} from './types'
+import type {CatalogCursor, Change, OfflineBackup, OfflineTopic, OfflineWord, Replica} from './types'
+import {decryptOfflineBackup, isEncryptedOfflineBackup, MAX_BACKUP_BYTES} from './backupCrypto'
 
-export const MAX_BACKUP_BYTES = 128 * 1024 * 1024
+export {BackupPassphraseRequired, encryptOfflineBackup, MAX_BACKUP_BYTES} from './backupCrypto'
+
 const unsafeKeys = ['__proto__', 'constructor', 'prototype']
 const wordLists = ['translation_entries', 'example_entries', 'synonym_entries', 'antonym_entries', 'collocation_entries']
 const wordText = [
@@ -154,7 +157,7 @@ function readText(file: File): Promise<string> {
 
 function pendingRecall(value: unknown): value is RecallAttempt & {id: string} {
   return record(value) && typeof value.id === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value.id) &&
-    id(value.wordId) && value.wordId > 0 && date(value.occurredAt) && /(?:Z|[+-]\d{2}:\d{2})$/i.test(value.occurredAt) &&
+    id(value.wordId) && date(value.occurredAt) && /(?:Z|[+-]\d{2}:\d{2})$/i.test(value.occurredAt) &&
     typeof value.recalled === 'boolean' && !value.uploaded && LEARNING_LANGUAGES.some(item => item.code === value.language) &&
     (value.translationLanguage === 'en' || value.translationLanguage === 'ru') &&
     (value.catalogEpoch === undefined || catalogIdentity(value.catalogEpoch))
@@ -164,9 +167,17 @@ function catalogIdentity(value: unknown): value is string {
   return typeof value === 'string' && /^[a-f0-9]{32}$/.test(value)
 }
 
-export async function parseOfflineBackup(file: File): Promise<OfflineBackup> {
-  if (file.size > MAX_BACKUP_BYTES) throw new Error('Choose a backup file smaller than 128 MB.')
-  const source = await readText(file)
+function backupCheckpoint(value: unknown): Extract<CatalogCursor, {version: 2}> | undefined {
+  if (!record(value) || value.version !== 2 || !catalogIdentity(value.epoch)) return undefined
+  const point = record(value.read_through) ? value.read_through : value
+  if (typeof point.revision !== 'string' || !/^(?:0|[1-9][0-9]{0,18})$/.test(point.revision) ||
+    typeof point.checkpoint !== 'string' || !/^[a-f0-9]{32}$/.test(point.checkpoint)) return undefined
+  return {version: 2, epoch: value.epoch, revision: point.revision, checkpoint: point.checkpoint}
+}
+
+export async function parseOfflineBackup(file: File, password?: string): Promise<OfflineBackup> {
+  if (file.size > MAX_BACKUP_BYTES) throw new Error('Choose a backup file smaller than 128 MiB.')
+  const source = await isEncryptedOfflineBackup(file) ? await decryptOfflineBackup(file, password) : await readText(file)
   let value: unknown
   try {
     value = JSON.parse(source.replace(/^\uFEFF/, ''))
@@ -181,7 +192,12 @@ export async function parseOfflineBackup(file: File): Promise<OfflineBackup> {
   if (catalogEpoch !== undefined && !catalogIdentity(catalogEpoch)) {
     throw new Error('The backup contains an invalid library identity.')
   }
-  const priorEpoch = record(value.cursor) && value.cursor.version === 1 && catalogIdentity(value.cursor.epoch)
+  const retainedCursor = backupCheckpoint(value.backupCursor ?? value.cursor)
+  if ((value.backupCursor !== undefined || (record(value.cursor) && value.cursor.version === 2)) &&
+    (!retainedCursor || (catalogEpoch !== undefined && retainedCursor.epoch !== catalogEpoch))) {
+    throw new Error('The backup contains an invalid library checkpoint.')
+  }
+  const priorEpoch = record(value.cursor) && catalogIdentity(value.cursor.epoch)
     ? value.cursor.epoch : undefined
   if (!words.every(word) || !topics.every(topic) || !distinct(words.map((entry) => entry.id))
     || !distinct(topics.map((entry) => entry.id)) || !topicTree(topics)) {
@@ -212,13 +228,14 @@ export async function parseOfflineBackup(file: File): Promise<OfflineBackup> {
     throw new Error('The backup contains invalid Daily Mix references.')
   }
   if (recallAttempts !== undefined && (!Array.isArray(recallAttempts) || !recallAttempts.every(pendingRecall) ||
-    !distinct(recallAttempts.map(attempt => attempt.id.toLowerCase())))) {
+    !distinct(recallAttempts.map(attempt => attempt.id.toLowerCase())) ||
+    recallAttempts.some(attempt => attempt.wordId < 0 && !wordIds.has(attempt.wordId) && attempt.syncError !== ORPHAN_RECALL_ERROR))) {
     throw new Error('The backup contains invalid recall attempts.')
   }
 
   return {
     // Re-establish local storage and server revision metadata when the owner restores the backup.
-    version: 1, savedAt, nextId, words, topics, catalogEpoch: catalogEpoch ?? priorEpoch,
+    version: 1, savedAt, nextId, words, topics, catalogEpoch: catalogEpoch ?? retainedCursor?.epoch ?? priorEpoch, backupCursor: retainedCursor,
     changes: changes.map(item => {
       const restored = {...item}
       delete restored.unsentDelete
@@ -226,7 +243,7 @@ export async function parseOfflineBackup(file: File): Promise<OfflineBackup> {
     }), wordAliases, topicAliases, mix: legacyMix,
     mixes: mixes as Replica['mixes'], mixReviewedAt: mixReviewedAt as Replica['mixReviewedAt'],
     public_config: public_config as Replica['public_config'],
-    recallAttempts: recallAttempts?.map(({id, wordId, occurredAt, recalled, language, translationLanguage, catalogEpoch}) =>
-      ({id: id.toLowerCase(), wordId, occurredAt, recalled, language, translationLanguage, ...(catalogEpoch ? {catalogEpoch} : {})})),
+    recallAttempts: recallAttempts?.map(({id, wordId, occurredAt, recalled, language, translationLanguage, catalogEpoch, syncError}) =>
+      ({id: id.toLowerCase(), wordId, occurredAt, recalled, language, translationLanguage, ...(catalogEpoch ? {catalogEpoch} : {}), ...(syncError === ORPHAN_RECALL_ERROR ? {syncError} : {})})),
   }
 }

@@ -20,3 +20,7 @@
 .swipe-parked .swipe-feedback { right: auto; left: 12px; background: #424d60; transform: rotate(8deg); }
 @media (max-width: 860px) { .word-card { touch-action: pan-y pinch-zoom; position: relative; } }
 @media (prefers-reduced-motion: reduce) { .word-card { transition: none; } .word-card.swipe-dragging { transform: translateX(var(--swipe-x)); } .swipe-feedback { transform: none; } }
+
+.offline-backup-form { display: grid; gap: 12px; }
+.offline-backup-form label { display: grid; gap: 6px; font-size: 14px; }
+.offline-backup-form input { min-width: 0; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; font-size: 16px; padding: 10px; }

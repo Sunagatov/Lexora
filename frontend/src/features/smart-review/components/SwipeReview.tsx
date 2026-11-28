@@ -26,22 +26,41 @@ function PronounceButton({word}: {word: Word}) {
   const [error, setError] = useState(false)
   useEffect(() => () => {
     audio.current?.pause()
+    audio.current = null
     window.speechSynthesis?.cancel()
   }, [])
+  function speak() {
+    if (!window.speechSynthesis || typeof SpeechSynthesisUtterance === 'undefined') {
+      setError(true)
+      return
+    }
+    const utterance = new SpeechSynthesisUtterance(word.term)
+    utterance.lang = languageProfile(word.language).locale
+    utterance.rate = .92
+    utterance.onerror = (event) => {
+      if (event.error !== 'interrupted' && event.error !== 'canceled') setError(true)
+    }
+    window.speechSynthesis.speak(utterance)
+  }
   function play() {
     setError(false)
-    if (word.pronunciation_audio_url) {
-      audio.current?.pause()
-      audio.current = new Audio(word.pronunciation_audio_url)
-      void audio.current.play().catch(() => setError(true))
-    } else if (window.speechSynthesis && typeof SpeechSynthesisUtterance !== 'undefined') {
-      window.speechSynthesis.cancel()
-      const utterance = new SpeechSynthesisUtterance(word.term)
-      utterance.lang = languageProfile(word.language).locale
-      utterance.rate = .92
-      utterance.onerror = () => setError(true)
-      window.speechSynthesis.speak(utterance)
-    } else setError(true)
+    audio.current?.pause()
+    audio.current = null
+    window.speechSynthesis?.cancel()
+    if (!word.pronunciation_audio_url || !navigator.onLine) {
+      speak()
+      return
+    }
+    const recording = new Audio(word.pronunciation_audio_url)
+    audio.current = recording
+    const fallBack = () => {
+      if (audio.current !== recording) return
+      audio.current = null
+      recording.pause()
+      speak()
+    }
+    recording.addEventListener('error', fallBack, {once: true})
+    void recording.play().catch(fallBack)
   }
   return <div className="mix-audio">
     <button type="button" onClick={play} aria-label={`Pronounce ${word.term}`}>

@@ -266,3 +266,38 @@ describe('swipe review', () => {
     expect(loadSwipeSession(newerQueue, 'en').cursor).toBe(1)
   })
 })
+
+it('uses device speech if the recorded pronunciation cannot play', async () => {
+  const speak = vi.fn()
+  const playback = vi.fn().mockRejectedValue(new Error('Network unavailable'))
+  vi.stubGlobal('Audio', class extends EventTarget {play = playback; pause() {}})
+  vi.stubGlobal('speechSynthesis', {speak, cancel: vi.fn()})
+  vi.stubGlobal('SpeechSynthesisUtterance', class {constructor(readonly text: string) {}})
+  const q = queue()
+  q.items[0].word.pronunciation_audio_url = 'https://audio.invalid/pronunciation.mp3'
+  const view = open(q)
+  try {
+    fireEvent.click(screen.getByRole('button', {name: 'Pronounce resilient'}))
+    await waitFor(() => expect(speak).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({text: 'resilient'})))
+    expect(playback).toHaveBeenCalledTimes(1)
+    expect(screen.queryByText('Audio unavailable')).toBeNull()
+  } finally {
+    view.unmount()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('retries only completion after the queue drops a different card', async () => {
+  const q = queue()
+  const key = swipeStorageKey('en')
+  try {
+    saveSwipeSession({...loadSwipeSession(q, 'en'), order: [101, 102], cursor: 1,
+      decisions: {101: 'skip'}, pending: {id: 102, level: 4}}, 'en')
+    const refreshed = {...q, total_count: 1,
+      items: [{...q.items[1], word: {...q.items[1].word, knowledge_level: 4 as const}}]}
+    open(refreshed)
+    fireEvent.click(screen.getByRole('button', {name: 'Retry'}))
+    await waitFor(() => expect(complete).toHaveBeenCalledExactlyOnceWith(102))
+    expect(update).not.toHaveBeenCalled()
+  } finally { localStorage.removeItem(key) }
+})

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import {parseOfflineBackup} from '@/features/offline/backup'
+import {BackupPassphraseRequired, parseOfflineBackup} from '@/features/offline/backup'
+import {BackupPasswordDialog} from '@/features/offline/BackupPasswordDialog'
 import {
   discardOfflineChange,
   exportOfflineBackup,
@@ -23,6 +24,7 @@ export function AccountOffline() {
   const [error, setError] = useState('')
   const [preview, setPreview] = useState<{fileName: string; replica: OfflineBackup} | null>(null)
   const [backupBusy, setBackupBusy] = useState(false)
+  const [backupAction, setBackupAction] = useState<'export' | File | null>(null)
   const [resolving, setResolving] = useState(false)
   const [failedRecall, setFailedRecall] = useState<RecallAttempt[]>([])
   useEffect(() => {
@@ -43,11 +45,14 @@ export function AccountOffline() {
   async function previewBackup(file: File) {
     setPreview(null)
     setBackupBusy(true)
-    try {
-      await run(async () => setPreview({fileName: file.name, replica: await parseOfflineBackup(file)}))
-    } finally {
-      setBackupBusy(false)
-    }
+    await run(async () => {
+      try {
+        setPreview({fileName: file.name, replica: await parseOfflineBackup(file)})
+      } catch (error) {
+        if (!(error instanceof BackupPassphraseRequired)) throw error
+        setBackupAction(file)
+      } finally { setBackupBusy(false) }
+    })
   }
 
   async function restoreBackup(replica: OfflineBackup) {
@@ -128,9 +133,7 @@ export function AccountOffline() {
             <button
               className="account-button"
               disabled={busy}
-              onClick={() => {
-                void run(exportOfflineBackup)
-              }}
+              onClick={() => { setError(''); setBackupAction('export') }}
             >
               Export offline backup
             </button>
@@ -146,7 +149,7 @@ export function AccountOffline() {
           <input
             ref={fileInput}
             type="file"
-            accept=".json,application/json"
+            accept=".lexora-backup,.json,application/octet-stream,application/json"
             aria-label="Offline backup file"
             hidden
             onChange={(event) => {
@@ -167,7 +170,7 @@ export function AccountOffline() {
                       : 'Remove the saved copy from this device? Server data will be kept.',
                   )
                 )
-                  void run(() => removeOffline(state.stagedRecallCount))
+                  void run(() => removeOffline(state.stagedRecallCount, state.pending, state.revision))
               }}
             >
               Remove saved copy
@@ -175,6 +178,11 @@ export function AccountOffline() {
           )}
         </div>
       </div>
+      {backupAction && <BackupPasswordDialog mode={backupAction === 'export' ? 'export' : 'restore'}
+        onClose={() => setBackupAction(null)} onSubmit={async (password) => {
+          if (backupAction === 'export') await exportOfflineBackup(password)
+          else setPreview({fileName: backupAction.name, replica: await parseOfflineBackup(backupAction, password)})
+        }} />}
       {state.refreshPending && !state.restorePaused && (
         <p role="status" className="account-help">
           The saved library still needs to refresh. Sync now retries the refresh and any pending uploads.

@@ -43,6 +43,26 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
 }
 
 export async function networkRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const signal = isIOSApp ? init.signal : undefined
+  if (!signal) return sendRequest<T>(path, init)
+  signal.throwIfAborted()
+
+  // Capacitor's native mutation bridge does not forward fetch's abort signal.
+  // Release the caller at its deadline. An already dispatched write can still
+  // complete, so a sync retry must keep the original operation ID.
+  let onAbort: () => void = () => {}
+  const aborted = new Promise<never>((_, reject) => {
+    onAbort = () => reject(signal.reason)
+    signal.addEventListener('abort', onAbort, {once: true})
+  })
+  try {
+    return await Promise.race([sendRequest<T>(path, init), aborted])
+  } finally {
+    signal.removeEventListener('abort', onAbort)
+  }
+}
+
+async function sendRequest<T>(path: string, init: RequestInit): Promise<T> {
   const headers = buildRequestHeaders(init.headers, init.body)
 
   let response: Response

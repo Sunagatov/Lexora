@@ -133,3 +133,39 @@ it('uses the same topic progress formula and excludes parked words from that for
   changeItem(replica, 'word', 'create', -1, {term: 'parked', topic_ids: [-1], knowledge_level: 5})
   expect(sidebarStats(replica)).toMatchObject({total_words: 2, topic_counts: {'-1': 2}, topic_progress: {'-1': 67}})
 })
+
+it('keeps existing trashed memberships when a relative edit adds an active topic', () => {
+  const replica = setup()
+  changeItem(replica, 'topic', 'create', -1, {name: 'Hidden'})
+  changeItem(replica, 'topic', 'create', -1, {name: 'New'})
+  replica.words[0].topic_ids.push(-3)
+  replica.topics[1].deleted_at = new Date().toISOString()
+  changeItem(replica, 'word', 'update', -2, {}, {topicDelta: {add: [-4], remove: []}})
+  expect(replica.words[0].topic_ids).toEqual([-1, -3, -4])
+  expect(replica.changes[replica.changes.length - 1]?.data.topic_ids).toEqual([-1, -3, -4])
+})
+
+it('queues the form baseline when the saved word changed while the editor was open', () => {
+  const replica = setup()
+  const word = replica.words[0]
+  const baseline = {...structuredClone(word), notes: 'Previously shown'}
+  word.notes = 'Changed elsewhere'
+  changeItem(replica, 'word', 'update', word.id, {notes: 'New draft'}, {baseline})
+  expect(replica.changes[replica.changes.length - 1]?.before.notes).toBe('Previously shown')
+  expect(replica.words[0].notes).toBe('New draft')
+})
+
+it('keeps the original time of manual ratings', () => {
+  const replica = setup()
+  changeItem(replica, 'word', 'update', -2, {knowledge_level: 4})
+  expect(replica.changes[replica.changes.length - 1]?.occurred_at).toEqual(replica.words[0].updated_at)
+})
+
+it('carries the server-assigned creation time into later queued edits for an offline word', () => {
+  const replica = setup()
+  changeItem(replica, 'word', 'update', -2, {notes: 'Second edit'})
+  const created = '2026-11-28T12:32:00.000Z'
+  remapId(replica, 'word', -2, 21, created)
+  expect(replica.words[0]).toMatchObject({id: 21, created_at: created})
+  expect(replica.changes[replica.changes.length - 1]).toMatchObject({before: {id: 21, created_at: created}})
+})

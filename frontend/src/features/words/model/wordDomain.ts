@@ -136,8 +136,10 @@ export function filterAndSort(
     if (completeness === 'incomplete' && isComplete(w)) return false
     if (!needle) return true
     if (w.language === 'zh' && /^[a-z]+$/.test(pinyinNeedle) && pinyinSearchKey(w.transliteration ?? '').includes(pinyinNeedle)) return true
-    return [w.term, w.transliteration, w.translation_entries?.join(' '), w.part_of_speech, w.pattern, w.example_entries?.join(' '), w.notes, w.definition, w.verb_form?.past_simple, w.verb_form?.past_participle]
-      .some((v) => v?.toLowerCase().trim().includes(needle))
+    const matches = (value?: string | null) => value?.toLowerCase().trim().includes(needle)
+    return !!(w.translation_entries?.some(matches) || w.example_entries?.some(matches)
+      || [w.term, w.transliteration, w.part_of_speech, w.pattern, w.notes, w.definition,
+        w.verb_form?.past_simple, w.verb_form?.past_participle].some(matches))
   })
 
   function compare(a: Word, b: Word, sort: SortOption): number {

@@ -4,13 +4,15 @@ import random
 from collections import defaultdict, deque
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, select, union_all
 from sqlalchemy.orm import selectinload
 
 from app.features.languages.catalog import learning_language
 from app.features.preferences.schemas import WordMixPreferences
 from app.features.smart_review.model import StudyQueue, StudyQueueItem
+from app.features.words.constants import PROGRESS_SOURCE_SMART_REVIEW
 from app.features.words.model import Word
+from app.features.words.progress import WordProgressEvent
 
 
 def configured_candidates_stmt(db, preferences: WordMixPreferences):
@@ -55,15 +57,26 @@ def cooldown_word_ids(db, *, cooldown_days: int) -> set[int]:
     if cooldown_days <= 0:
         return set()
     cutoff = datetime.now(UTC) - timedelta(days=cooldown_days)
-    stmt = (
-        select(StudyQueueItem.word_id)
-        .join(StudyQueue, StudyQueueItem.queue_id == StudyQueue.id)
-        .where(StudyQueue.language == learning_language(db))
-        .where(StudyQueueItem.is_completed.is_(True))
-        .where(StudyQueueItem.completed_at.is_not(None))
-        .where(StudyQueueItem.completed_at >= cutoff)
+    return set(recent_mix_reviews(db, cutoff))
+
+
+def recent_mix_reviews(db, cutoff: datetime, *, all_languages: bool = False) -> dict[int, datetime]:
+    completed = select(StudyQueueItem.word_id.label("word_id"), StudyQueueItem.completed_at.label("reviewed_at")).where(
+        StudyQueueItem.is_completed.is_(True), StudyQueueItem.completed_at >= cutoff,
     )
-    return set(db.scalars(stmt).all())
+    # An offline mix has no server queue item. Its synced ratings carry the
+    # original review time, so they still participate in the shared cooldown.
+    ratings = select(WordProgressEvent.word_id.label("word_id"), WordProgressEvent.created_at.label("reviewed_at")).where(
+        WordProgressEvent.source == PROGRESS_SOURCE_SMART_REVIEW, WordProgressEvent.created_at >= cutoff,
+    )
+    if not all_languages:
+        language = learning_language(db)
+        completed = completed.join(StudyQueue, StudyQueueItem.queue_id == StudyQueue.id).where(StudyQueue.language == language)
+        ratings = ratings.join(Word, Word.id == WordProgressEvent.word_id).where(Word.language == language)
+    history = union_all(completed, ratings).subquery()
+    return {word_id: reviewed_at for word_id, reviewed_at in db.execute(
+        select(history.c.word_id, func.max(history.c.reviewed_at)).group_by(history.c.word_id)
+    )}
 
 
 def pick_for_level(

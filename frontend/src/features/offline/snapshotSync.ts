@@ -7,7 +7,7 @@ export function fetchCatalogEpoch() {
 }
 
 export function fetchSnapshot() {
-  return networkRequest<Snapshot>('/api/offline/snapshot?include_revisions=true&include_cursor=true', {
+  return networkRequest<Snapshot>('/api/offline/snapshot?include_revisions=true&include_cursor=true&cursor_version=2', {
     headers: {'X-Lexora-All-Languages': 'true'},
     signal: AbortSignal.timeout(60_000),
   })
@@ -41,14 +41,23 @@ function applyDelta<T extends {id: number}>(current: T[], changed: T[], removed:
 }
 
 export async function fetchSnapshotUpdate(replica: Replica): Promise<Snapshot | SnapshotDelta> {
-  if (replica.cursor?.version === 1) {
+  const cursor = replica.refreshDraft?.cursor ?? replica.cursor
+  if (cursor) {
+    const paged = cursor.version === 2
+    const words = replica.forceWordIds ?? []
+    const topics = replica.forceTopicIds ?? []
+    const forceWords = paged ? words.slice(0, 500) : replica.forceWordIds
+    const forceTopics = paged ? topics.slice(0, 500 - (forceWords?.length ?? 0)) : replica.forceTopicIds
     try {
-      const update = await networkRequest<SnapshotDelta>('/api/offline/cursor', {
+      const update = await networkRequest<SnapshotDelta>(paged ? '/api/offline/cursor' : '/api/offline/cursor?cursor_version=2', {
         method: 'POST',
-        body: JSON.stringify({cursor: replica.cursor, force_word_ids: replica.forceWordIds, force_topic_ids: replica.forceTopicIds}),
+        body: JSON.stringify({cursor, force_word_ids: forceWords, force_topic_ids: forceTopics}),
         signal: AbortSignal.timeout(30_000),
       })
-      if (update.version === 1 && update.cursor?.version === 1) return update
+      if (update.version === 1 && update.cursor?.version === cursor.version) {
+        if (paged) update.remainingForces = {words: words.slice(forceWords?.length), topics: topics.slice(forceTopics?.length)}
+        return update
+      }
     } catch (error) {
       if (!(error instanceof ApiError && [404, 405, 409, 413, 422].includes(error.status))) throw error
     }
@@ -56,7 +65,7 @@ export async function fetchSnapshotUpdate(replica: Replica): Promise<Snapshot | 
   }
   if (replica.revisions?.version === 1) {
     try {
-      const update = await networkRequest<SnapshotDelta>('/api/offline/delta?include_cursor=true', {
+      const update = await networkRequest<SnapshotDelta>('/api/offline/delta?include_cursor=true&cursor_version=2', {
         method: 'POST',
         headers: {'X-Lexora-All-Languages': 'true'},
         body: JSON.stringify(replica.revisions),
@@ -71,6 +80,26 @@ export async function fetchSnapshotUpdate(replica: Replica): Promise<Snapshot | 
   return fetchSnapshot()
 }
 
+export function collectSnapshotPages(previous: SnapshotDelta | undefined, next: Snapshot | SnapshotDelta): Snapshot | SnapshotDelta {
+  if (!previous || !('removed_word_ids' in next)) return next
+  const removed = (prior: number[], ids: number[], rows: {id: number}[]) => {
+    const result = new Set([...prior, ...ids])
+    for (const row of rows) result.delete(row.id)
+    return [...result]
+  }
+  return {...next,
+    words: applyDelta(previous.words, next.words, next.removed_word_ids),
+    topics: applyDelta(previous.topics, next.topics, next.removed_topic_ids),
+    removed_word_ids: removed(previous.removed_word_ids, next.removed_word_ids, next.words),
+    removed_topic_ids: removed(previous.removed_topic_ids, next.removed_topic_ids, next.topics),
+  }
+}
+
+export function hasMoreSnapshotRows(update: Snapshot | SnapshotDelta) {
+  return 'removed_word_ids' in update &&
+    Boolean(update.has_more || update.remainingForces?.words.length || update.remainingForces?.topics.length)
+}
+
 export function applySnapshotUpdate(replica: Replica, update: Snapshot | SnapshotDelta): Replica {
   if (update.version !== 1) throw new Error('Update Lexora before syncing the saved library.')
   const epoch = replica.catalogEpoch ?? replica.cursor?.epoch
@@ -78,9 +107,12 @@ export function applySnapshotUpdate(replica: Replica, update: Snapshot | Snapsho
   if (replica.changes.length && epoch && newEpoch && epoch !== newEpoch) {
     throw new Error('The server library changed. Export your saved edits before replacing this copy.')
   }
-  const savedAt = new Date().toISOString()
-  const syncState = {cursor: update.cursor, catalogEpoch: newEpoch ?? epoch, forceWordIds: undefined, forceTopicIds: undefined, savedAt}
   const delta = 'removed_word_ids' in update
+  const more = hasMoreSnapshotRows(update)
+  const savedAt = more ? replica.savedAt : new Date().toISOString()
+  const syncState = {cursor: update.cursor, backupCursor: undefined, refreshDraft: undefined, catalogEpoch: newEpoch ?? epoch,
+    forceWordIds: more && delta ? update.remainingForces?.words : undefined,
+    forceTopicIds: more && delta ? update.remainingForces?.topics : undefined, savedAt}
   const words = delta ? applyDelta(replica.words, update.words, update.removed_word_ids) : update.words
   const topics = delta ? applyDelta(replica.topics, update.topics, update.removed_topic_ids) : update.topics
   let revisions: Replica['revisions']
@@ -118,6 +150,7 @@ export function applySnapshotUpdate(replica: Replica, update: Snapshot | Snapsho
   const mergedWords = words === replica.words ? words : applyDelta(words, localWords, [])
   const mergedTopics = topics === replica.topics ? topics : applyDelta(topics, localTopics, [])
   const pendingState: Replica = {...replica, words: mergedWords, topics: mergedTopics, ...syncState, public_config: update.public_config, revisions}
+  if (more) return pendingState
   for (const change of replica.changes) refreshAcceptedEdit(pendingState, change, change.entity_id)
   if (pendingState.cursor) {
     pendingState.forceTopicIds = [...new Set([...(pendingState.forceTopicIds ?? []), ...[...protectedTopics].filter(id => id > 0)])]

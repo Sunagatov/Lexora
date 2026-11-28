@@ -16,7 +16,9 @@ from app.features.smart_review.model import StudyQueue, StudyQueueItem
 from app.features.smart_review.selection import pick_configured_words
 from app.features.smart_review.service import generate_queue, get_or_create_active_queue
 from app.features.topics.model import Topic
+from app.features.words.constants import PROGRESS_SOURCE_MANUAL, PROGRESS_SOURCE_SMART_REVIEW
 from app.features.words.model import Word
+from app.features.words.progress import record_level_change
 from app.shared.db import Base
 
 
@@ -104,6 +106,19 @@ def test_repeat_cooldown_and_insufficient_matches(db):
     preferences = WordMixPreferences(size=50, levels=[1], cooldown_days=7)
     assert {word.term for word in pick_configured_words(db, preferences)} == {"old", "fresh"}
     assert len(pick_configured_words(db, preferences.model_copy(update={"cooldown_days": 0}))) == 3
+
+
+def test_repeat_cooldown_uses_offline_mix_ratings_but_not_manual_ratings(db):
+    offline, manual = [Word(term=term, knowledge_level=1) for term in ["practised offline", "rated manually"]]
+    db.add_all([offline, manual])
+    db.flush()
+    reviewed_at = datetime.now(UTC) - timedelta(minutes=5)
+    record_level_change(db, offline.id, 1, 1, PROGRESS_SOURCE_SMART_REVIEW, occurred_at=reviewed_at)
+    record_level_change(db, manual.id, 1, 1, PROGRESS_SOURCE_MANUAL, occurred_at=reviewed_at)
+    db.commit()
+
+    preferences = WordMixPreferences(size=50, levels=[1], cooldown_days=1)
+    assert [word.id for word in pick_configured_words(db, preferences)] == [manual.id]
 
 
 def test_changes_preserve_current_set_until_next_generation(db):

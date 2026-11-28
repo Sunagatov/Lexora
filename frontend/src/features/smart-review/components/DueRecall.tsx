@@ -9,6 +9,8 @@ export function DueRecall({onClose}: {onClose: () => void}) {
   const {data, isLoading, refetch} = useQuery({
     queryKey: ['due-recall', language, translationLanguage],
     queryFn: ({signal}) => loadDueRecallWords(language, translationLanguage, signal),
+    // Keep the deck fixed once practice starts. Closing the view releases the query.
+    staleTime: query => query.state.data?.length ? 'static' : 0,
     gcTime: 0, retry: false, refetchOnReconnect: false, refetchOnWindowFocus: false,
   })
   return <div className="main-inner">

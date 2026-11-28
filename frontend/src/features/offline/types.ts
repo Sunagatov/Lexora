@@ -3,6 +3,8 @@ import type {Topic} from '@/features/topics/types/topicTypes'
 import type {StudyQueue} from '@/features/smart-review/types/studyQueueTypes'
 import type {RecallAttempt} from '@/features/stats/model/recallHistory'
 
+export const ORPHAN_RECALL_ERROR = 'The offline word for this recall attempt is no longer available.'
+
 export type OfflineWord = Word & {deleted_via_topic_id?: number | null}
 export type OfflineTopic = Topic & {deleted_at?: string | null}
 export type SnapshotRevisions = {
@@ -10,7 +12,9 @@ export type SnapshotRevisions = {
   word_hashes: Record<string, string>
   topic_hashes: Record<string, string>
 }
-export type CatalogCursor = {version: 1; epoch: string; revision: string}
+export type CatalogCursor = {epoch: string; revision: string} & (
+  {version: 1} | {version: 2; checkpoint: string; read_through?: {revision: string; checkpoint: string} | null; after?: {kind: 'word' | 'topic'; id: number} | null}
+)
 export type Snapshot = {
   version: 1
   words: OfflineWord[]
@@ -22,6 +26,8 @@ export type Snapshot = {
 export type SnapshotDelta = Snapshot & {
   removed_word_ids: number[]
   removed_topic_ids: number[]
+  has_more?: boolean
+  remainingForces?: {words: number[]; topics: number[]}
 }
 export type Change = {
   id: string
@@ -53,6 +59,8 @@ export type Replica = Snapshot & {
   changes: Change[]
   revision?: string
   restorePaused?: boolean
+  backupCursor?: Extract<CatalogCursor, {version: 2}>
+  refreshDraft?: SnapshotDelta
   catalogEpoch?: string
   stagedRecall?: RecallAttempt[]
   forceWordIds?: number[]

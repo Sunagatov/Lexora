@@ -65,10 +65,9 @@ export function useWordPageState(options: UseWordPageStateOptions = {}) {
     enabled: isValidWordId && !!topic && !wordList,
   })
 
-  const wordIdForEffect = word?.id
-
   const saveMutation = useMutation({
-    mutationFn: (payload: Partial<Word>) => updateWord(numericWordId, payload),
+    mutationFn: ({payload, baseline}: {payload: Partial<Word>; baseline?: Word}) => baseline
+      ? updateWord(numericWordId, payload, baseline) : updateWord(numericWordId, payload),
     onSuccess: (updated) => {
       navigationAllowed.current = true
       replaceWordInLists(queryClient, updated)
@@ -91,8 +90,9 @@ export function useWordPageState(options: UseWordPageStateOptions = {}) {
     },
   })
 
-  const draftWordIdRef = useRef<number | null>(null)
+  const draftRouteId = useRef<number | null>(null)
   const initialDraft = useRef<EditState | null>(null)
+  const initialWord = useRef<Word | null>(null)
 
   const deleteMutation = useMutation({
     mutationFn: () => deleteWord(numericWordId),
@@ -128,24 +128,25 @@ export function useWordPageState(options: UseWordPageStateOptions = {}) {
   useEffect(() => {
     if (!editing) {
       setDraft(null)
-      draftWordIdRef.current = null
+      draftRouteId.current = null
       initialDraft.current = null
+      initialWord.current = null
       navigationAllowed.current = false
       setSaveError(null)
       return
     }
 
-    if (!wordIdForEffect) return
+    if (!word || draftRouteId.current === numericWordId) return
 
-    if (draftWordIdRef.current !== wordIdForEffect) {
-      const initial = toEditState(word)
-      navigationAllowed.current = false
-      initialDraft.current = initial
-      setDraft(initial)
-      draftWordIdRef.current = wordIdForEffect
-      setSaveError(null)
-    }
-  }, [editing, wordIdForEffect, word])
+    // The original route can continue to resolve through an offline ID alias.
+    const initial = toEditState(word)
+    navigationAllowed.current = false
+    initialWord.current = word
+    initialDraft.current = initial
+    setDraft(initial)
+    draftRouteId.current = numericWordId
+    setSaveError(null)
+  }, [editing, numericWordId, word])
 
   function set(field: keyof EditState, value: string | string[]) {
     setDraft((d) => {
@@ -190,7 +191,8 @@ export function useWordPageState(options: UseWordPageStateOptions = {}) {
       options.onSaveSuccess?.(word, locationState ?? undefined)
       return
     }
-    saveMutation.mutate(payload)
+    const baseline = offlineStatus().saved ? initialWord.current ?? undefined : undefined
+    saveMutation.mutate({payload, baseline})
   }
 
   function handleDelete() {
@@ -209,7 +211,7 @@ export function useWordPageState(options: UseWordPageStateOptions = {}) {
       const r: EnrichResult = await enrichWord(termVal)
       if (version !== enrichmentVersion.current) return
       setDraft((d) => {
-        if (!d || version !== enrichmentVersion.current || d.term.trim() !== termVal || draftWordIdRef.current !== numericWordId) return d
+        if (!d || version !== enrichmentVersion.current || d.term.trim() !== termVal || draftRouteId.current !== numericWordId) return d
         return {
           ...d,
           definition: d.definition || r.definition || '',

@@ -55,31 +55,97 @@ export const DEFAULT_PREFERENCES: Preferences = {
   word_mix: {size: 200, levels: [1], cefr_levels: [], cooldown_days: 1, balance_topics: true},
 }
 const key = 'lexora-owner-preferences-v1'
+const editPrefix = `${key}:edit:`
+const reconnectMessage = 'Settings are saved on this device. Reconnect to sync.'
 type PreferencesPatch = Omit<Partial<Preferences>, 'word_mix'> & {word_mix?: Partial<WordMixPreferences>}
 type Snapshot = { values: Preferences; status: 'saved' | 'saving' | 'error'; error: string }
-function readCache() {
+type PreferenceCache = {values?: Preferences; pending?: PreferencesPatch; revision?: string}
+type PreferenceEdit = {id: string; order: number; patch: PreferencesPatch}
+const memoryEdits = new Map<string, PreferenceEdit>()
+const acknowledgedEdits = new Set<string>()
+let editOrder = 0
+
+function readCache(): PreferenceCache {
   try {
-    return JSON.parse(localStorage.getItem(key) ?? '{}')
+    return JSON.parse(localStorage.getItem(key) ?? '{}') ?? {}
   } catch {
     return {}
   }
 }
+
+function readEdits() {
+  const edits = [...memoryEdits.values()]
+  try {
+    const legacy = readCache().pending
+    if (legacy && Object.keys(legacy).length) edits.push({id: key, order: 0, patch: legacy})
+    for (const id of Object.keys(localStorage)) {
+      if (!id.startsWith(editPrefix)) continue
+      const payload = localStorage.getItem(id)
+      if (payload === null) continue
+      try {
+        const entry = JSON.parse(payload) as Omit<PreferenceEdit, 'id'> | null
+        if (entry?.patch && Number.isFinite(entry.order)) edits.push({id, ...entry})
+      } catch { /* An unreadable record does not block other settings. */ }
+    }
+  } catch { /* Continue with this tab's in-memory edits. */ }
+  return edits.filter(edit => !acknowledgedEdits.has(edit.id)).sort((a, b) => a.order - b.order || a.id.localeCompare(b.id))
+}
+
+function pendingPatch(edits: PreferenceEdit[]) {
+  return edits.reduce((patch, edit) => mergePatches(patch, edit.patch), {} as PreferencesPatch)
+}
+
+function storageRevision() {
+  return Array.from(crypto.getRandomValues(new Uint32Array(4)), part => part.toString(36)).join('-')
+}
+
+function appendEdit(patch: PreferencesPatch) {
+  const edits = readEdits()
+  editOrder = Math.max(Date.now(), editOrder + 1, (edits[edits.length - 1]?.order ?? 0) + 1)
+  const id = `${editPrefix}${storageRevision()}`
+  try {
+    // A dedicated key makes appending independent of every other tab's pending edits.
+    localStorage.setItem(id, JSON.stringify({order: editOrder, patch}))
+  } catch {
+    memoryEdits.set(id, {id, order: editOrder, patch})
+  }
+}
+
+function applyPatch(values: Preferences, patch: PreferencesPatch): Preferences {
+  return {...values, ...patch, word_mix: {...values.word_mix, ...patch.word_mix},
+    pronunciation_modes: {...values.pronunciation_modes, ...patch.pronunciation_modes}}
+}
+
+function rememberConfirmed(values: Preferences, edits: PreferenceEdit[] = []) {
+  confirmed = values
+  const clearedLegacy = edits.some(edit => edit.id === key)
+  try {
+    localStorage.setItem(key, JSON.stringify({values, revision: storageRevision(),
+      pending: clearedLegacy ? undefined : readCache().pending}))
+    for (const edit of edits) { if (edit.id !== key) localStorage.removeItem(edit.id) }
+  } catch {
+    // Keep recovery records if storage is unavailable and avoid re-uploading in this session.
+    for (const edit of edits) acknowledgedEdits.add(edit.id)
+  }
+  for (const edit of edits) memoryEdits.delete(edit.id)
+}
+
 const cached = readCache()
 const localLanguages = languagePreferences()
-let snapshot: Snapshot = {
-  values: {
-    ...DEFAULT_PREFERENCES,
-    language: localLanguages.language,
-    translation_language: localLanguages.translationLanguage,
-    pronunciation_modes: pronunciationPreferences(),
-    ...cached.values,
-    word_mix: cached.values?.word_mix ?? DEFAULT_PREFERENCES.word_mix,
-  },
-  status: 'saved',
-  error: '',
+let confirmed: Preferences = {
+  ...DEFAULT_PREFERENCES,
+  language: localLanguages.language,
+  translation_language: localLanguages.translationLanguage,
+  pronunciation_modes: pronunciationPreferences(),
+  ...cached.values,
+  word_mix: cached.values?.word_mix ?? DEFAULT_PREFERENCES.word_mix,
 }
-let pending: PreferencesPatch = cached.pending ?? {}
-let inFlight: PreferencesPatch = {}
+const startupEdits = readEdits()
+let snapshot: Snapshot = {
+  values: applyPatch(confirmed, pendingPatch(startupEdits)),
+  status: startupEdits.length ? (navigator.onLine ? 'saving' : 'error') : 'saved',
+  error: startupEdits.length && !navigator.onLine ? reconnectMessage : '',
+}
 let saving = false
 let editVersion = 0
 let readVersion = 0
@@ -97,13 +163,6 @@ export function usePreferences() {
 
 function publish(values: Preferences, status: Snapshot['status'], error = '') {
   snapshot = { values, status, error }
-  try {
-    // A reload must retry unacknowledged edits, including the active request.
-    const unsaved = mergePatches(inFlight, pending)
-    localStorage.setItem(key, JSON.stringify({ values, pending: unsaved }))
-  } catch {
-    /* Keep this tab usable. */
-  }
   const current = languagePreferences()
   if (
     current.language !== values.language ||
@@ -131,22 +190,26 @@ function mergePatches(earlier: PreferencesPatch, later: PreferencesPatch): Prefe
 
 export async function loadPreferences() {
   if (saving || !navigator.onLine) return
-  if (Object.keys(pending).length) {
+  if (readEdits().length) {
     await flushPreferences()
     return
   }
   const version = editVersion
   const read = ++readVersion
+  const revision = readCache().revision
+  const stillCurrent = () => read === readVersion && version === editVersion && !saving && !readEdits().length
+    && revision === readCache().revision
   try {
     const values = await networkRequest<Preferences>('/api/preferences', {
       signal: AbortSignal.timeout(10_000),
     })
     // Ignore older refreshes and any read overtaken by a local edit.
-    if (read === readVersion && version === editVersion && !saving && !Object.keys(pending).length) {
+    if (stillCurrent()) {
+      rememberConfirmed(values)
       publish(values, 'saved')
     }
   } catch (error) {
-    if (read === readVersion && version === editVersion && !saving && !Object.keys(pending).length) {
+    if (stillCurrent()) {
       publish(snapshot.values, 'error', 'Could not load settings. Your device settings are still available. Try again.')
       redirectIfUnauthorized(error)
     }
@@ -154,50 +217,32 @@ export async function loadPreferences() {
 }
 
 export function updatePreferences(patch: PreferencesPatch) {
+  if (!Object.keys(patch).length) return
   editVersion += 1
-  const modes = patch.pronunciation_modes
-    ? { ...snapshot.values.pronunciation_modes, ...patch.pronunciation_modes }
-    : snapshot.values.pronunciation_modes
-  pending = {
-    ...pending,
-    ...patch,
-    ...(patch.word_mix ? {word_mix: {...pending.word_mix, ...patch.word_mix}} : {}),
-    ...(patch.pronunciation_modes
-      ? { pronunciation_modes: { ...pending.pronunciation_modes, ...patch.pronunciation_modes } }
-      : {}),
-  }
-  publish({ ...snapshot.values, ...patch, pronunciation_modes: modes,
-    word_mix: {...snapshot.values.word_mix, ...patch.word_mix} }, 'saving')
-  void flushPreferences()
+  appendEdit(patch)
+  const pending = pendingPatch(readEdits())
+  publish(applyPatch(readCache().values ?? confirmed, pending), navigator.onLine ? 'saving' : 'error',
+    navigator.onLine ? '' : reconnectMessage)
+  if (navigator.onLine) void flushPreferences()
 }
 
 export async function flushPreferences() {
-  if (saving || !Object.keys(pending).length) return
+  if (saving || !navigator.onLine || !readEdits().length) return
   saving = true
-  try {
-    while (Object.keys(pending).length) {
-      const patch = pending
-      inFlight = patch
-      pending = {}
+  const flush = async () => {
+    let edits = readEdits()
+    if (!edits.length) publish(readCache().values ?? confirmed, 'saved')
+    while (edits.length) {
       try {
         const values = await networkRequest<Preferences>('/api/preferences', {
           method: 'PATCH',
-          body: JSON.stringify(patch),
+          body: JSON.stringify(pendingPatch(edits)),
           signal: AbortSignal.timeout(10_000),
         })
-        inFlight = {}
-        publish(
-          {
-            ...values,
-            ...pending,
-            word_mix: {...values.word_mix, ...pending.word_mix},
-            pronunciation_modes: { ...values.pronunciation_modes, ...pending.pronunciation_modes },
-          },
-          Object.keys(pending).length ? 'saving' : 'saved',
-        )
+        rememberConfirmed(values, edits)
+        edits = readEdits()
+        publish(applyPatch(values, pendingPatch(edits)), edits.length ? 'saving' : 'saved')
       } catch (error) {
-        pending = mergePatches(patch, pending)
-        inFlight = {}
         publish(
           snapshot.values,
           'error',
@@ -207,6 +252,11 @@ export async function flushPreferences() {
         break
       }
     }
+  }
+  try {
+    // Re-read after acquiring the shared lock so another tab's receipt is respected.
+    if (typeof navigator.locks?.request === 'function') await navigator.locks.request(key, flush)
+    else await flush()
   } finally {
     saving = false
   }

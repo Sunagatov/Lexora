@@ -6,6 +6,7 @@ import {redirectIfUnauthorized} from '@/features/auth/lib/redirectIfUnauthorized
 import {DEFAULT_WORD_PROGRESS_SOURCE, type SortOption} from '@/features/words/model/wordDomain'
 import {languagePreferences} from '@/features/languages/api'
 import {enqueueWordWrite} from './wordWriteQueue'
+import type {LocalRequestInit} from '@/shared/api/localRequestInit'
 
 function translationPayload<T extends object>(payload: T) {
   return ['translation_entries', 'definition', 'notes'].some(key => key in payload) ? {...payload, translation_language: languagePreferences().translationLanguage} : payload
@@ -28,12 +29,16 @@ export const fetchWords = async (params: {topicId?: number; search?: string} = {
 }
 
 export const fetchWord                = (id: number)                                                    => request<Word>(`/api/words/${id}`)
-export const updateWord = (id: number, payload: Partial<Omit<Word, 'id' | 'created_at' | 'updated_at'>> & {progress_source?: string}) => {
+export const updateWord = (id: number,
+  payload: Partial<Omit<Word, 'id' | 'created_at' | 'updated_at'>> & {progress_source?: string},
+  baseline?: Word,
+) => {
   const body = JSON.stringify(translationPayload(payload))
   // Capture language/CSRF context before waiting behind an earlier write.
   const headers = buildRequestHeaders()
+  const init: LocalRequestInit = {method: 'PUT', body, headers, ...(baseline ? {wordEditBaseline: {...baseline}} : {})}
   return enqueueWordWrite(id, async () => {
-    try { return await request<Word>(`/api/words/${id}`, {method: 'PUT', body, headers}) }
+    try { return await request<Word>(`/api/words/${id}`, init) }
     catch (error) {
       // The server may have committed before the mobile connection dropped.
       // Verify a rating instead of replaying it and recording another review.

@@ -1,29 +1,33 @@
+import type {LocalRequestInit} from '@/shared/api/localRequestInit'
 import {ApiError} from '@/shared/api/apiError'
 import {networkRequest, setRequestAdapter} from '@/shared/api/http'
-import {initializeMixProgress, readReplica, withOfflineLock, writeMixState, writeReplica, writeSyncState} from './storage'
+import {initializeMixProgress, readReplica, withOfflineLock, writeMixState, writeReplica, writeSyncState, writeWordState} from './storage'
 import {changeItem, remapId} from './changes'
-import {applySnapshotUpdate, fetchCatalogEpoch, fetchSnapshot, fetchSnapshotUpdate, refreshAcceptedEdit} from './snapshotSync'
+import {applySnapshotUpdate, collectSnapshotPages, fetchCatalogEpoch, fetchSnapshot, fetchSnapshotUpdate, hasMoreSnapshotRows, refreshAcceptedEdit} from './snapshotSync'
 import {languagePreferences} from '@/features/languages/api'
 import {activeTopicIds, inLanguage, scopedReplica, listWords, wordSummary, sidebarStats, visibleWord} from './collections'
-import type {Change, OfflineBackup, OfflineConflict, Replica} from './types'
-import {applyTopicDelta, changeLabel, chooseUploads, describeRejected, repairRejectedCreations, retryAgainstServer, undoRejected, uploadChanges} from './queuedChanges'
+import {ORPHAN_RECALL_ERROR} from './types'
+import type {Change, OfflineBackup, OfflineConflict, OfflineWord, Replica} from './types'
+import {changeLabel, chooseUploads, describeRejected, repairRejectedCreations, retryAgainstServer, undoRejected, uploadChanges} from './queuedChanges'
 import type {StudyQueue} from '@/features/smart-review/types/studyQueueTypes'
 import {CSRF_TOKEN_STORAGE_KEY} from '@/shared/auth/storage'
 import {hasOfflineAccess, rememberOfflineAccess, revokeOfflineAccess} from '@/shared/auth/offlineAccess'
 import {preferencesSnapshot} from '@/features/preferences/api'
 import {selectWordMix} from '@/features/smart-review/model/selectWordMix'
-import {clearRecallHistory, exportPendingRecallAttempts, pendingRecallCount, refreshRecallSyncStatus, syncRecallAttempts} from '@/features/stats/model/recallHistory'
+import {clearRecallHistory, exportPendingRecallAttempts, pendingRecallCount, refreshOfflinePractice, refreshRecallSyncStatus, syncRecallAttempts} from '@/features/stats/model/recallHistory'
 import type {RecallAttempt} from '@/features/stats/model/recallHistory'
 import {isIOSApp} from '@/shared/platform'
 import {saveFile} from '@/shared/saveFile'
-import {MAX_BACKUP_BYTES} from './backup'
+import {encryptOfflineBackup, MAX_BACKUP_BYTES} from './backup'
 import {redirectIfUnauthorized} from '@/features/auth/lib/redirectIfUnauthorized'
 
-type Status = {saved: boolean; savedAt?: string; pending: number; busy: boolean; error?: string; offline: boolean; words: number; topics: number; restorePaused?: boolean; stagedRecallCount?: number; topicAliases?: Record<number, number>; conflict?: OfflineConflict; issues?: {changeId: string; entity: Change['entity']; label: string; message: string}[]; refreshPending?: boolean}
+type Status = {saved: boolean; revision?: string; savedAt?: string; pending: number; busy: boolean; error?: string; offline: boolean; words: number; topics: number; restorePaused?: boolean; stagedRecallCount?: number; topicAliases?: Record<number, number>; conflict?: OfflineConflict; issues?: {changeId: string; entity: Change['entity']; label: string; message: string}[]; refreshPending?: boolean}
 let status: Status = {saved: false, pending: 0, busy: false, offline: !navigator.onLine, words: 0, topics: 0}
 const listeners = new Set<() => void>()
 let channel: BroadcastChannel | undefined
 let initialized: Promise<void> | undefined
+let needsStorageRecovery = false
+let practiceCheckedAt = 0
 let syncing: Promise<void> | undefined
 let refreshQueries = (_resetLists = false) => {}
 
@@ -39,13 +43,15 @@ function report(replica?: Replica) {
     if (blocked.conflict) conflict ??= blocked.conflict
     else issues.push({changeId: change.id, entity: change.entity, label: changeLabel(change), message: blocked.message})
   }
-  notify({saved: !!replica, savedAt: replica?.savedAt, pending: replica?.changes.length ?? 0, words: replica?.words.filter(w => !w.deleted_at).length ?? 0, topics: replica?.topics.filter(t => !t.deleted_at).length ?? 0, restorePaused: replica?.restorePaused, stagedRecallCount: replica?.stagedRecall?.length, topicAliases: replica?.topicAliases, conflict, issues, refreshPending: replica?.refreshPending})
+  notify({saved: !!replica, revision: replica?.revision, savedAt: replica?.savedAt, pending: replica?.changes.length ?? 0, words: replica?.words.filter(w => !w.deleted_at).length ?? 0, topics: replica?.topics.filter(t => !t.deleted_at).length ?? 0, restorePaused: replica?.restorePaused, stagedRecallCount: replica?.stagedRecall?.length, topicAliases: replica?.topicAliases, conflict, issues, refreshPending: replica?.refreshPending})
 }
 
-async function persist(replica?: Replica, resetLists = false, metadataOnly = false, restoredRecall?: RecallAttempt[]) {
+async function persist(replica?: Replica, resetLists = false, metadataOnly = false, restoredRecall?: RecallAttempt[],
+  wordUpdate?: OfflineWord, remappedWords?: Map<number, number>, discardedWordId?: number) {
   const saved = replica ? {...replica, revision: crypto.randomUUID()} : undefined
-  if (saved && metadataOnly) await writeSyncState(saved)
-  else await writeReplica(saved, restoredRecall)
+  if (saved && wordUpdate) await writeWordState(saved, wordUpdate)
+  else if (saved && metadataOnly) await writeSyncState(saved)
+  else await writeReplica(saved, restoredRecall, remappedWords, discardedWordId)
   report(saved)
   channel?.postMessage({resetLists})
 }
@@ -167,10 +173,9 @@ async function localRequest(replica: Replica, url: URL, method: string, init: Re
         add: (body.add_topic_ids as number[] | undefined ?? []).map(id => replica.topicAliases?.[id] ?? id),
         remove: (body.remove_topic_ids as number[] | undefined ?? []).map(id => replica.topicAliases?.[id] ?? id),
       } : undefined
-      if (topicDelta) data.topic_ids = applyTopicDelta(word.topic_ids, topicDelta)
-      if (!Object.keys(data).length) continue
-      changeItem(replica, 'word', 'update', id, data); updated++
-      if (topicDelta) replica.changes[replica.changes.length - 1].topicDelta = topicDelta
+      if (!Object.keys(data).length && !topicDelta) continue
+      changeItem(replica, 'word', 'update', id, data, {topicDelta})
+      updated++
     }
     const resetLists = !!(body.add_topic_ids || body.remove_topic_ids)
     await persist(replica, resetLists)
@@ -185,9 +190,11 @@ async function localRequest(replica: Replica, url: URL, method: string, init: Re
     const action = create ? 'create' : restore ? 'restore' : method === 'DELETE' ? 'delete' : 'update'
     const data = action === 'delete' && match[1] === 'topics' ? {delete_words: params.get('delete_words') === 'true'}
       : action === 'restore' && match[1] === 'topics' ? {restore_words: params.get('restore_words') === 'true'} : body
-    const value = changeItem(replica, match[1] === 'words' ? 'word' : 'topic', action, Number(match[2] ?? -1), data)
+    const value = changeItem(replica, match[1] === 'words' ? 'word' : 'topic', action, Number(match[2] ?? -1), data,
+      {baseline: (init as LocalRequestInit).wordEditBaseline})
     const ratingOnly = action === 'update' && match[1] === 'words' && Object.keys(data).every(key => ['knowledge_level', 'progress_source'].includes(key))
-    await persist(replica, !ratingOnly)
+    const singleWord = ratingOnly || (action === 'update' && match[1] === 'words' && Object.keys(data).every(key => key === 'is_favorite'))
+    await persist(replica, !ratingOnly, false, undefined, isIOSApp && singleWord ? value as OfflineWord : undefined)
     if (!ratingOnly) refreshQueries(true)
     return value
   }
@@ -195,18 +202,33 @@ async function localRequest(replica: Replica, url: URL, method: string, init: Re
 }
 const UNHANDLED = Symbol('unhandled')
 
+function retryOfflineStorage() {
+  if (document.visibilityState !== 'hidden') void initializeOffline(refreshQueries)
+}
+
 export function initializeOffline(onRefresh: (resetLists?: boolean) => void): Promise<void> {
   refreshQueries = onRefresh
   initialized ??= (async () => {
     if (!('indexedDB' in window) || (isIOSApp && !supportsIOSOffline())) return
     try {
-      const replica = await readReplica()
+      const replica = await readReplica().catch(() => readReplica())
       report(replica)
       if (replica) await initializeMixProgress(replica)
-    } catch { return }
+    } catch {
+      needsStorageRecovery = true
+      notify({error: 'Could not open device storage. Lexora will retry when you return to the app.'})
+      window.addEventListener('focus', retryOfflineStorage)
+      window.addEventListener('online', retryOfflineStorage)
+      document.addEventListener('visibilitychange', retryOfflineStorage)
+      initialized = undefined
+      return
+    }
     if ('BroadcastChannel' in window) {
       channel = new BroadcastChannel('lexora-offline')
-      channel.onmessage = event => { void readReplica().then(report); refreshQueries(event.data?.resetLists === true) }
+      channel.onmessage = event => {
+        void readReplica().then(report).catch(() => {})
+        refreshQueries(event.data?.resetLists === true)
+      }
     }
     setRequestAdapter(async (path, init, network) => {
       if (path === '/auth/session') {
@@ -244,19 +266,23 @@ export function initializeOffline(onRefresh: (resetLists?: boolean) => void): Pr
       }
       if (path === '/auth/logout' || path === '/auth/logout-all') {
         await syncRecallAttempts()
-        const recallPending = await pendingRecallCount().catch(() => 0)
-        if ((status.pending || recallPending || status.stagedRecallCount) && !window.confirm('You have unsynced edits or recall attempts. Signing out will remove them from this device. Sign out anyway?')) throw new ApiError(499, 'Sign-out cancelled')
-        try { await network(path, init) }
-        catch (error) {
-          if (path === '/auth/logout-all' || error instanceof ApiError) throw error
-          localStorage.setItem('lexora-offline-logout', '1')
-        }
-        await withOfflineLock(async () => {
+        return withOfflineLock(async () => {
+          const replica = await readReplica()
+          const recallPending = await pendingRecallCount().catch(() => 0)
+          if ((replica?.changes.length || recallPending || replica?.stagedRecall?.length) &&
+            !window.confirm('You have unsynced edits or recall attempts. Signing out will remove them from this device. Sign out anyway?')) {
+            throw new ApiError(499, 'Sign-out cancelled')
+          }
+          try { await network(path, {...init, signal: init.signal ?? AbortSignal.timeout(10_000)}) }
+          catch (error) {
+            if (path === '/auth/logout-all' || error instanceof ApiError) throw error
+            localStorage.setItem('lexora-offline-logout', '1')
+          }
           revokeOfflineAccess()
           await persist()
           await clearRecallHistory()
+          return {ok: true}
         })
-        return {ok: true}
       }
       if (!status.saved || !path.startsWith('/api/')) return network(path, init)
       if (!hasOfflineAccess()) throw new ApiError(401, 'Sign in online to open your saved library.')
@@ -290,6 +316,14 @@ export function initializeOffline(onRefresh: (resetLists?: boolean) => void): Pr
         redirectIfUnauthorized(new ApiError(401, 'Sign in online to open your saved library.'))
       }
     }, 60_000)
+    if (needsStorageRecovery) {
+      needsStorageRecovery = false
+      window.removeEventListener('focus', retryOfflineStorage)
+      window.removeEventListener('online', retryOfflineStorage)
+      document.removeEventListener('visibilitychange', retryOfflineStorage)
+      notify({error: undefined})
+      window.dispatchEvent(new Event('lexora-offline-storage-ready'))
+    }
     if (!isIOSApp && 'serviceWorker' in navigator && import.meta.env.PROD) {
       void navigator.serviceWorker.register('/sw.js', {updateViaCache: 'none'}).catch(() => {})
     }
@@ -297,10 +331,33 @@ export function initializeOffline(onRefresh: (resetLists?: boolean) => void): Pr
   return initialized
 }
 
+async function refreshSavedPractice() {
+  const local = await withOfflineLock(readReplica)
+  const epoch = local?.catalogEpoch ?? local?.cursor?.epoch
+  if (!epoch || local?.restorePaused) return
+  try {
+    const result = await refreshOfflinePractice(AbortSignal.timeout(10_000), epoch)
+    if (result?.epoch !== epoch) return
+    await withOfflineLock(async () => {
+      const latest = await readReplica()
+      if (!latest || latest.restorePaused || (latest.catalogEpoch ?? latest.cursor?.epoch) !== epoch) return
+      const reviewed = {...latest.mixReviewedAt}
+      for (const [id, time] of Object.entries(result.mixReviewedAt)) {
+        if (!reviewed[Number(id)] || Date.parse(time) > Date.parse(reviewed[Number(id)])) reviewed[Number(id)] = time
+      }
+      await writeMixState({...latest, mixReviewedAt: reviewed})
+    })
+    practiceCheckedAt = Date.now()
+  } catch {
+    // Vocabulary and pending edits stay usable when practice history is temporarily unavailable.
+  }
+}
+
 export async function saveOffline() {
   const language = languagePreferences().language
   notify({busy: true, error: undefined})
   try {
+    if (needsStorageRecovery) await initializeOffline(refreshQueries)
     if (status.pending) throw new Error('Sync or export your pending changes before replacing the saved copy.')
     if (isIOSApp) {
       if (!supportsIOSOffline()) throw new Error('Offline saving is unavailable in this version of iOS. You can still study online.')
@@ -328,7 +385,8 @@ export async function saveOffline() {
         nextId: -Date.now(), changes: [], mixes: mix ? {[language]: mix} : {}})
     })
     // Storage persistence is a best-effort browser policy; never claim it is guaranteed.
-    void navigator.storage?.persist?.()
+    void navigator.storage?.persist?.().catch(() => {})
+    await refreshSavedPractice()
     refreshQueries(true)
   } catch (error) { notify({error: error instanceof Error ? error.message : 'Could not save offline'}); throw error }
   finally { notify({busy: false}) }
@@ -340,6 +398,7 @@ export function syncOffline(forceRefresh = false, retryBlocked = forceRefresh): 
   if (!forceRefresh && !status.pending && !status.error && !status.offline && !status.refreshPending &&
     status.savedAt && Date.now() - Date.parse(status.savedAt) < 5 * 60_000) return Promise.resolve()
   syncing = withOfflineLock(async () => {
+    const refreshPractice = forceRefresh || Date.now() - practiceCheckedAt >= 15 * 60_000
     const attempted = new Set<string>()
     const rebasedTopics = new Set<string>()
     let batchSupported = true
@@ -373,7 +432,7 @@ export function syncOffline(forceRefresh = false, retryBlocked = forceRefresh): 
             if (!ready) continue
           }
           let results
-          try { results = await uploadChanges(changes, replica.catalogEpoch ?? replica.cursor?.epoch) } catch (error) {
+          try { results = await uploadChanges(changes, replica.catalogEpoch ?? replica.cursor?.epoch, replica.cursor ?? replica.backupCursor) } catch (error) {
             if (changes.length === 1 || !(error instanceof ApiError) || ![404, 405, 413, 422].includes(error.status)) throw error
             batchSupported = false
             continue
@@ -383,6 +442,7 @@ export function syncOffline(forceRefresh = false, retryBlocked = forceRefresh): 
             const latest = await readReplica()
             if (!latest || latest.restorePaused) return
             let remapped = false, changed = false
+            const remappedWords = new Map<number, number>()
             for (const outcome of results) {
               const index = latest.changes.findIndex(change => change.id === outcome.change_id)
               // Another tab may have already recorded the receipt or resolved the conflict.
@@ -407,32 +467,42 @@ export function syncOffline(forceRefresh = false, retryBlocked = forceRefresh): 
               latest.changes.splice(index, 1)
               if (latest.blockedChanges) delete latest.blockedChanges[change.id]
               if (change.action === 'create') {
-                remapId(latest, change.entity, change.entity_id, id)
+                if (change.entity === 'word') remappedWords.set(change.entity_id, id)
+                remapId(latest, change.entity, change.entity_id, id, outcome.result?.item?.created_at)
                 remapped = true
               }
               refreshAcceptedEdit(latest, change, id)
               latest.refreshPending = true
             }
-            if (changed) await persist(latest, false, !remapped)
+            if (changed) await persist(latest, false, !remapped, undefined, undefined, remappedWords)
+            if (remappedWords.size) void syncRecallAttempts()
           })
           continue
         }
         // Network waits must not hold the storage lock needed by local edits.
         notify({refreshPending: true})
         const snapshot = await fetchSnapshotUpdate(replica)
+        const more = hasMoreSnapshotRows(snapshot)
         const refreshed = await withOfflineLock(async () => {
           const latest = await readReplica()
           if (!latest) return true
           // Discard an outdated download if any tab edited the copy meanwhile.
           if (latest.revision !== replica.revision) return false
-          const updated = {...applySnapshotUpdate(latest, snapshot), refreshPending: undefined}
+          const collected = collectSnapshotPages(latest.refreshDraft, snapshot)
+          if (more && 'removed_word_ids' in collected) {
+            await persist({...latest, refreshDraft: collected, refreshPending: true,
+              forceWordIds: collected.remainingForces?.words, forceTopicIds: collected.remainingForces?.topics}, false, true)
+            return true
+          }
+          const updated = {...applySnapshotUpdate(latest, collected), refreshPending: undefined}
           await persist(updated, false, updated.words === latest.words && updated.topics === latest.topics)
           if (updated.words !== latest.words || updated.topics !== latest.topics) forceRefresh = true
           return true
         })
-        if (refreshed) break
+        if (refreshed && !more) break
       }
       notify({offline: false})
+      if (refreshPractice) await refreshSavedPractice()
       refreshQueries(forceRefresh)
     } catch (error) {
       const networkFailure = isNetworkFailure(error)
@@ -480,18 +550,22 @@ async function settleOfflineChange(changeId: string, choice: 'server' | 'device'
       replica.refreshPending = true
     }
     delete replica.blockedChanges?.[changeId]
-    await persist(replica, choice === 'server', choice === 'device')
+    const discardedWord = choice === 'server' && change.action === 'create' && change.entity === 'word' ? change.entity_id : undefined
+    await persist(replica, choice === 'server', choice === 'device', undefined, undefined, undefined, discardedWord)
   }), 'lexora-offline-sync')
   if (choice === 'server') refreshQueries(true)
   await syncOffline(true, false)
 }
 
-export async function removeOffline(confirmedStagedRecall = 0) {
+export async function removeOffline(confirmedStagedRecall = 0, confirmedPending = 0, confirmedRevision?: string) {
   await withOfflineLock(async () => {
     const current = await readReplica()
     if (current?.restorePaused && current.stagedRecall === undefined && !current.catalogEpoch &&
       await pendingRecallCount().catch(() => 0)) {
       throw new Error('This older restored copy includes unverified recall. Export it before signing out to clear it.')
+    }
+    if (current?.changes.length && (current.changes.length > confirmedPending || current.revision !== confirmedRevision)) {
+      throw new Error('New offline edits were saved. Review or export them before removing the copy.')
     }
     if ((current?.stagedRecall?.length ?? 0) > confirmedStagedRecall) {
       throw new Error('This restored copy includes recall attempts. Export it before removing it.')
@@ -509,7 +583,7 @@ export async function restoreOfflineBackup({recallAttempts, ...replica}: Offline
       throw new Error('Sync your current edits or export and remove the restored copy before replacing it.')
     }
     await persist({...replica, revisions: undefined, cursor: undefined, forceWordIds: undefined, forceTopicIds: undefined,
-      blockedChanges: undefined, restorePaused: true, stagedRecall: recallAttempts ?? []}, true)
+      backupCursor: replica.cursor?.version === 2 ? replica.cursor : replica.backupCursor, blockedChanges: undefined, restorePaused: true, stagedRecall: recallAttempts ?? []}, true)
   })
   notify({error: undefined})
   refreshQueries(true)
@@ -532,8 +606,20 @@ export async function resumeOfflineSync() {
     if (!replica?.restorePaused || replica.revision !== restored.revision) throw new Error('The saved library changed. Try resuming it again.')
     const {stagedRecall, ...library} = replica
     if (fresh) {
-      await persist({...applySnapshotUpdate({...library, wordAliases: undefined, topicAliases: undefined,
-        mix: undefined, mixes: undefined, mixReviewedAt: undefined}, fresh), restorePaused: undefined}, true)
+      const previous = new Map(library.words.map(word => [word.id, word]))
+      const sameWords = new Set(fresh.words.filter(word => {
+        const old = previous.get(word.id)
+        return old && old.language === word.language && old.term === word.term &&
+          Number.isFinite(Date.parse(word.created_at)) && Date.parse(old.created_at) === Date.parse(word.created_at)
+      }).map(word => word.id))
+      const canonical = applySnapshotUpdate({...library, wordAliases: undefined, topicAliases: undefined}, fresh)
+      const preserveMix = (mix: StudyQueue) => {
+        const items = mix.items.filter(item => sameWords.has(item.word_id))
+        return readMix(canonical, {...mix, items})
+      }
+      const mixes = library.mixes && Object.fromEntries(Object.entries(library.mixes).map(([language, mix]) => [language, preserveMix(mix)]))
+      const mixReviewedAt = library.mixReviewedAt && Object.fromEntries(Object.entries(library.mixReviewedAt).filter(([id]) => sameWords.has(Number(id))))
+      await persist({...canonical, mixes, mix: library.mix && preserveMix(library.mix), mixReviewedAt, restorePaused: undefined}, true)
       return
     }
     await persist({...library, restorePaused: undefined}, false, false, stagedRecall)
@@ -543,12 +629,18 @@ export async function resumeOfflineSync() {
   await syncOffline(true)
 }
 
-export async function exportOfflineBackup() {
+export async function exportOfflineBackup(password: string) {
   const [replica, recallAttempts] = await withOfflineLock(async () => Promise.all([readReplica(), exportPendingRecallAttempts()]))
   if (!replica) return
+  const attempts = new Map(recallAttempts.map(attempt => [attempt.id, attempt]))
+  for (const staged of replica.stagedRecall ?? []) if (!attempts.has(staged.id)) attempts.set(staged.id, staged)
+  const localWords = new Set(replica.words.filter(word => word.id < 0).map(word => word.id))
+  const exportedAttempts = [...attempts.values()].map(attempt =>
+    attempt.wordId < 0 && !localWords.has(attempt.wordId)
+      ? {...attempt, syncError: ORPHAN_RECALL_ERROR} : attempt)
   const file = new Blob([JSON.stringify({...replica, catalogEpoch: replica.catalogEpoch ?? replica.cursor?.epoch,
-    blockedChanges: undefined, stagedRecall: undefined, recallAttempts: replica.restorePaused ? replica.stagedRecall ?? recallAttempts : recallAttempts})],
+    blockedChanges: undefined, stagedRecall: undefined, refreshDraft: undefined, recallAttempts: exportedAttempts})],
   {type: 'application/json'})
   if (file.size > MAX_BACKUP_BYTES) throw new Error('This library exceeds the 128 MiB limit for a restorable backup.')
-  await saveFile(file, `lexora-offline-${new Date().toISOString().slice(0, 10)}.json`)
+  await saveFile(await encryptOfflineBackup(file, password), `lexora-offline-${new Date().toISOString().slice(0, 10)}.lexora-backup`)
 }

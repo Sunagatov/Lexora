@@ -101,6 +101,10 @@ Protected router groups:
   `force_word_ids` and `force_topic_ids` for locally edited rows. Responses contain an updated
   cursor, changed rows, permanent removal IDs and public config. A stale or unsupported cursor
   returns `409 offline_cursor_reseed` and the client fetches a fresh snapshot.
+  New clients request `cursor_version=2`. Version 2 validates PostgreSQL revision
+  checkpoints and returns bounded pages with `has_more`. The device persists
+  unfinished pages and publishes their combined changes when the refresh finishes.
+  An interrupted long catch-up resumes its last saved page.
 - `POST /api/offline/changes` applies one word/topic create, update, soft-delete
   or restore. Requires a UUID operation ID, entity type, action, entity ID,
   data and previous values. Creates use a temporary negative ID; the response
@@ -112,7 +116,11 @@ Protected router groups:
 - `GET /api/offline/identity` returns the authenticated catalog epoch. Offline change
   and recall uploads can bind to it with `X-Lexora-Catalog-Epoch`. The write transaction
   holds that epoch stable until commit and rejects stale identities with
-  `409 offline_catalog_mismatch` before changing data.
+  `409 offline_catalog_mismatch` before changing data. Version 2 word and topic
+  uploads also send `X-Lexora-Catalog-Revision` and `X-Lexora-Catalog-Checkpoint`
+  so a database rewind cannot reuse an old cursor to acknowledge edits.
+  On an active PostgreSQL journal, existing-item edits from older clients must
+  match the original creation time and item name when no checkpoint is sent.
 - Updates compare previous values for every edited field (and deletion state).
   Deletion/restoration compares the complete item. Topic deletion/restoration
   also checks its affected words, so newer server edits are not silently lost.
@@ -140,13 +148,21 @@ The service worker caches only the built app shell and static assets, never auth
 or API responses. Navigations try the network before the cached shell, preserving
 normal release freshness. HTTPS (or localhost), IndexedDB, service workers and
 Web Locks are required. Browser storage can be evicted; the offline dialog offers
-a JSON backup of the replica and pending operations. It is not an Excel import.
+a password-encrypted `.lexora-backup` file for library recovery and pending
+operations. Older JSON backups are still readable.
 
-Saving first copies the current Daily Word Mix, including its progress. In saved
+Saving first copies the current Daily Word Mix, including its progress.
+The protected `GET /api/stats/learning/offline-practice` also supplies the catalog
+identity, recall attempts across learning and translation languages, and recent
+Mix review dates. The device uses local vocabulary, recall history and queued
+answers for Due Recall while a library is saved. A locally created word can be
+practised immediately, and its answers upload after its server ID is assigned. In saved
 mode, New set generates a stable device-local random set of up to 200 active,
 non-Parked words; its completion state stays on that device. Word ratings
-still sync to the server with normal progress events. On iOS, creating a set or
-completing a practice item writes only the mix state. Full offline reads and
+still sync to the server with their original recorded time. Mix rating history
+contributes to the shared repeat cooldown. On iOS, single-word ratings and
+favorites write the changed word and the queue, and practice completion writes
+only the mix state. Full offline reads and
 backups include that state. AI enrichment, server Excel
 import/export, historical stats and permanent Trash purge require internet.
 Speech uses the device's installed voices. New app builds cache a versioned shell;

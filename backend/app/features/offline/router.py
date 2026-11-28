@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, Field, ValidationError, field_validator
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
@@ -10,7 +10,9 @@ from app.features.offline.cursor import (
     CATALOG_MISMATCH,
     CatalogChangeRequest,
     catalog_changes,
+    lock_catalog_identity,
     read_catalog_cursor,
+    require_catalog_checkpoint,
     require_catalog_epoch,
 )
 from app.features.offline.service import (
@@ -33,6 +35,8 @@ from app.shared.deps import get_db
 
 router = APIRouter(prefix="/api/offline", tags=["offline"])
 CatalogEpochHeader = Annotated[str | None, Header(alias="X-Lexora-Catalog-Epoch")]
+CatalogRevisionHeader = Annotated[str | None, Header(alias="X-Lexora-Catalog-Revision")]
+CatalogCheckpointHeader = Annotated[str | None, Header(alias="X-Lexora-Catalog-Checkpoint")]
 
 
 class OfflineChangeBatch(BaseModel):
@@ -68,13 +72,14 @@ def get_snapshot(
     all_languages: Annotated[bool, Header(alias="X-Lexora-All-Languages")] = False,
     include_revisions: bool = False,
     include_cursor: bool = False,
+    cursor_version: Annotated[int, Query(ge=1, le=2)] = 1,
 ):
     if include_revisions or include_cursor:
         _begin_consistent_read(db)
-    cursor = read_catalog_cursor(db) if include_cursor and all_languages else None
+    cursor = read_catalog_cursor(db, version=cursor_version) if include_cursor and all_languages else None
     result = snapshot(db, all_languages=all_languages, include_revisions=include_revisions and cursor is None)
     if cursor is not None:
-        result["cursor"] = cursor.model_dump()
+        result["cursor"] = cursor.model_dump(exclude_none=True)
     return result
 
 
@@ -84,19 +89,24 @@ def get_delta(
     db: Annotated[Session, Depends(get_db)],
     all_languages: Annotated[bool, Header(alias="X-Lexora-All-Languages")] = False,
     include_cursor: bool = False,
+    cursor_version: Annotated[int, Query(ge=1, le=2)] = 1,
 ):
     _begin_consistent_read(db)
-    cursor = read_catalog_cursor(db) if include_cursor and all_languages else None
+    cursor = read_catalog_cursor(db, version=cursor_version) if include_cursor and all_languages else None
     result = delta(db, revisions, all_languages=all_languages)
     if cursor is not None:
-        result["cursor"] = cursor.model_dump()
+        result["cursor"] = cursor.model_dump(exclude_none=True)
     return result
 
 
 @router.post("/cursor")
-def get_cursor_changes(payload: CatalogChangeRequest, db: Annotated[Session, Depends(get_db)]):
+def get_cursor_changes(
+    payload: CatalogChangeRequest,
+    db: Annotated[Session, Depends(get_db)],
+    cursor_version: Annotated[int, Query(ge=1, le=2)] = 1,
+):
     _begin_consistent_read(db)
-    return catalog_changes(db, payload)
+    return catalog_changes(db, payload, cursor_version=cursor_version)
 
 
 @router.post("/changes")
@@ -105,10 +115,19 @@ def sync_change(
     db: Annotated[Session, Depends(get_db)],
     conflict_details: Annotated[bool, Header(alias="X-Lexora-Conflict-Details")] = False,
     catalog_epoch: CatalogEpochHeader = None,
+    catalog_revision: CatalogRevisionHeader = None,
+    catalog_checkpoint: CatalogCheckpointHeader = None,
 ):
     try:
-        require_catalog_epoch(db, catalog_epoch)
-        return apply_change(db, change, include_conflict_details=conflict_details)
+        epoch_locked = require_catalog_epoch(db, catalog_epoch)
+        require_catalog_checkpoint(db, catalog_epoch, catalog_revision, catalog_checkpoint)
+        verify_identity = (
+            catalog_checkpoint is None and change.action != "create"
+            and (epoch_locked or lock_catalog_identity(db) is not None)
+        )
+        return apply_change(
+            db, change, include_conflict_details=conflict_details, require_identity=verify_identity,
+        )
     except HTTPException:
         db.rollback()
         raise
@@ -140,11 +159,16 @@ def sync_change_batch(
     payload: OfflineChangeBatch,
     db: Annotated[Session, Depends(get_db)],
     catalog_epoch: CatalogEpochHeader = None,
+    catalog_revision: CatalogRevisionHeader = None,
+    catalog_checkpoint: CatalogCheckpointHeader = None,
 ):
     results = []
     for change in payload.changes:
         try:
-            result = sync_change(change, db, conflict_details=True, catalog_epoch=catalog_epoch)
+            result = sync_change(
+                change, db, conflict_details=True, catalog_epoch=catalog_epoch,
+                catalog_revision=catalog_revision, catalog_checkpoint=catalog_checkpoint,
+            )
         except HTTPException as error:
             if isinstance(error.detail, dict) and error.detail.get("code") == CATALOG_MISMATCH:
                 raise

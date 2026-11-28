@@ -1,10 +1,11 @@
 import {ApiError} from '@/shared/api/apiError'
 import {networkRequest} from '@/shared/api/http'
-import type {BlockedChange, Change, OfflineConflict, OfflineWord, Replica} from './types'
+import type {BlockedChange, CatalogCursor, Change, OfflineConflict, OfflineWord, Replica} from './types'
 
 const PER_REQUEST = 24
 const REJECTED = [400, 404, 409, 413, 422]
-type Upload = {change_id: string; status: number; result?: {entity_id: number}; detail?: unknown}
+type Receipt = {entity_id: number; item?: {created_at?: string}}
+type Upload = {change_id: string; status: number; result?: Receipt; detail?: unknown}
 
 const keyOf = (change: Change) => `${change.entity}:${change.entity_id}`
 const languageOf = (change: Change) => String(change.data.language ?? change.before.language ?? 'en')
@@ -52,9 +53,11 @@ export function chooseUploads(replica: Replica, attempted: ReadonlySet<string>, 
   return selected
 }
 
-function headers(change: Change, epoch?: string) {
+function headers(change: Change, epoch?: string, cursor?: CatalogCursor) {
+  const checkpoint = cursor?.version === 2 && cursor.epoch === epoch ? cursor.read_through ?? cursor : undefined
   return {'X-Lexora-Language': languageOf(change), 'X-Lexora-Conflict-Details': 'true',
-    ...(epoch ? {'X-Lexora-Catalog-Epoch': epoch} : {})}
+    ...(epoch ? {'X-Lexora-Catalog-Epoch': epoch} : {}),
+    ...(checkpoint ? {'X-Lexora-Catalog-Revision': checkpoint.revision, 'X-Lexora-Catalog-Checkpoint': checkpoint.checkpoint} : {})}
 }
 
 export function isRejected(status: number) { return REJECTED.includes(status) }
@@ -66,12 +69,12 @@ function wireChange(change: Change) {
   return wire
 }
 
-export async function uploadChanges(changes: Change[], epoch?: string): Promise<Upload[]> {
+export async function uploadChanges(changes: Change[], epoch?: string, cursor?: CatalogCursor): Promise<Upload[]> {
   if (changes.length === 1) {
     const [change] = changes
     try {
-      const result = await networkRequest<{entity_id: number}>('/api/offline/changes', {
-        method: 'POST', headers: headers(change, epoch), body: JSON.stringify(wireChange(change)), signal: AbortSignal.timeout(20_000),
+      const result = await networkRequest<Receipt>('/api/offline/changes', {
+        method: 'POST', headers: headers(change, epoch, cursor), body: JSON.stringify(wireChange(change)), signal: AbortSignal.timeout(20_000),
       })
       return [{change_id: change.id, status: 200, result}]
     } catch (error) {
@@ -81,7 +84,7 @@ export async function uploadChanges(changes: Change[], epoch?: string): Promise<
     }
   }
   const {results} = await networkRequest<{results: Upload[]}>('/api/offline/changes/batch', {
-    method: 'POST', headers: headers(changes[0], epoch), body: JSON.stringify({changes: changes.map(wireChange)}), signal: AbortSignal.timeout(60_000),
+    method: 'POST', headers: headers(changes[0], epoch, cursor), body: JSON.stringify({changes: changes.map(wireChange)}), signal: AbortSignal.timeout(60_000),
   })
   if (!Array.isArray(results) || results.length !== changes.length ||
     results.some((result, i) => result.change_id !== changes[i].id || (result.status !== 200 && !isRejected(result.status)))) {

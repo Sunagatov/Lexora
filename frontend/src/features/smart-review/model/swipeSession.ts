@@ -25,6 +25,7 @@ export function swipeStorageKey(language: string) { return `lexora-mix-swipe-v1:
 
 export function loadSwipeSession(queue: StudyQueue, language: string): SwipeSession {
   const ids = queue.items.slice().sort((a, b) => a.position - b.position).map(item => item.id)
+  const itemsById = new Map(queue.items.map(item => [item.id, item]))
   const decisions: Record<number, SwipeDecision> = {}
   for (const item of queue.items) {
     if (item.is_completed) decisions[item.id] = [3, 4, 5].includes(item.word.knowledge_level ?? 0)
@@ -36,21 +37,26 @@ export function loadSwipeSession(queue: StudyQueue, language: string): SwipeSess
   try {
     const stored = JSON.parse(localStorage.getItem(swipeStorageKey(language)) ?? 'null')
     if (!stored || stored.version !== 1 || stored.queueId !== queue.id || stored.generatedAt !== queue.generated_at
-      || !Array.isArray(stored.order) || !stored.order.length || !stored.order.every((id: unknown) => typeof id === 'number' && ids.includes(id))
+      || !Array.isArray(stored.order) || !stored.order.length || !stored.order.every(Number.isSafeInteger)
       || new Set(stored.order).size !== stored.order.length || !Number.isInteger(stored.cursor)
       || stored.cursor < 0 || stored.cursor > stored.order.length) return initial
+    const previousOrder: number[] = stored.order
+    const order = previousOrder.filter(id => itemsById.has(id))
+    if (!order.length) return initial
     for (const [id, decision] of Object.entries(stored.decisions ?? {})) {
-      if (ids.includes(Number(id)) && !queue.items.find(item => item.id === Number(id))?.is_completed
+      const item = itemsById.get(Number(id))
+      if (item && !item.is_completed
         && [3, 4, 5, 'skip', 'reviewed'].includes(decision as SwipeDecision)) decisions[Number(id)] = decision as SwipeDecision
     }
-    const pending = stored.pending && stored.pending.id === stored.order[stored.cursor] && [3, 4, 5].includes(stored.pending.level)
-      && !queue.items.find(item => item.id === stored.pending.id)?.is_completed
-      ? {id: stored.pending.id as number, level: stored.pending.level as SwipeRating} : null
-    let cursor = stored.cursor
+    const pendingItem = stored.pending && itemsById.get(stored.pending.id)
+    const pending = pendingItem && pendingItem.id === previousOrder[stored.cursor] && !pendingItem.is_completed
+      && [3, 4, 5].includes(stored.pending.level)
+      ? {id: pendingItem.id, level: stored.pending.level as SwipeRating} : null
+    let cursor = previousOrder.slice(0, stored.cursor).filter(id => itemsById.has(id)).length
     if (stored.pending && !pending) {
-      while (cursor < stored.order.length && queue.items.find(item => item.id === stored.order[cursor])?.is_completed) cursor++
+      while (cursor < order.length && itemsById.get(order[cursor])?.is_completed) cursor++
     }
-    return {...initial, order: stored.order, cursor, decisions, pending}
+    return {...initial, order, cursor, decisions, pending}
   } catch { return initial }
 }
 

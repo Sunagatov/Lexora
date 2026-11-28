@@ -11,7 +11,7 @@ from pydantic import (
     StrictBool,
     field_validator,
 )
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import SQLAlchemyError
@@ -23,6 +23,8 @@ from app.features.languages.catalog import (
     learning_language,
     translation_language,
 )
+from app.features.offline.cursor import read_catalog_cursor
+from app.features.smart_review.selection import recent_mix_reviews
 from app.features.stats.recall_model import RecallAttempt
 from app.features.words.api import with_word_details
 from app.features.words.model import Word, WordTranslation
@@ -141,16 +143,41 @@ def save_recall_attempts(db: Session, batch: RecallBatch) -> dict[str, list[str]
     }
 
 
-def get_recall_history(db: Session) -> dict[str, list[dict]]:
-    history = db.scalars(
-        select(RecallAttempt)
-        .where(
+def _history_read_epoch(db: Session) -> str | None:
+    if db.get_bind().dialect.name != "postgresql":
+        return None
+    # Identify the catalog and read its practice records in the same snapshot.
+    db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"))
+    cursor = read_catalog_cursor(db)
+    return cursor.epoch if cursor else None
+
+
+def _recall_history(db: Session, *, all_languages: bool = False) -> list[dict]:
+    query = select(RecallAttempt).order_by(RecallAttempt.occurred_at, RecallAttempt.id)
+    if not all_languages:
+        query = query.where(
             RecallAttempt.language == learning_language(db),
             RecallAttempt.translation_language == translation_language(db),
         )
-        .order_by(RecallAttempt.occurred_at, RecallAttempt.id)
-    )
-    return {"attempts": [_attempt_payload(attempt) for attempt in history]}
+    return [_attempt_payload(attempt) for attempt in db.scalars(query)]
+
+
+def get_recall_history(db: Session) -> dict[str, list[dict] | str]:
+    epoch = _history_read_epoch(db)
+    attempts = _recall_history(db)
+    return {"attempts": attempts, "epoch": epoch} if epoch else {"attempts": attempts}
+
+
+def get_offline_practice_snapshot(db: Session) -> dict:
+    epoch = _history_read_epoch(db)
+    # Keep as much completion history as the longest saved repeat cooldown.
+    cutoff = datetime.now(UTC) - timedelta(days=365)
+    completions = recent_mix_reviews(db, cutoff, all_languages=True)
+    return {
+        "epoch": epoch,
+        "attempts": _recall_history(db, all_languages=True),
+        "mix_reviewed_at": {word_id: _as_utc(completed_at) for word_id, completed_at in completions.items()},
+    }
 
 
 def get_due_recall_words(db: Session) -> list[WordResponse]:
