@@ -1005,9 +1005,9 @@
 }
 
 .word-card .word-card-translations {
+  /* Start beside the actions, then use the full width below them. */
   display: block;
-  clear: both;
-  margin: 4px 0 0;
+  margin: 2px 0 0;
   white-space: normal;
   overflow-wrap: anywhere;
   font-size: 0.82rem;
