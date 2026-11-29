@@ -514,6 +514,48 @@ it('keeps rating pages stable but refreshes list counts after CRUD', async () =>
   expect(fake.replica?.changes).toHaveLength(2)
 })
 
+it.each([
+  {transport: 'cursor', additionalEdit: false, manual: false, resetPage: false},
+  {transport: 'snapshot', additionalEdit: false, manual: false, resetPage: false},
+  {transport: 'cursor', additionalEdit: true, manual: false, resetPage: true},
+  {transport: 'cursor', additionalEdit: false, manual: true, resetPage: true},
+])('handles rating acknowledgments for $transport (remote edit: $additionalEdit, manual: $manual)', async ({
+  transport, additionalEdit, manual, resetPage,
+}) => {
+  fake.ios = true
+  Object.defineProperty(navigator, 'locks', {configurable: true, value: {}})
+  const {request, offline, refresh} = await setup()
+  const {remapId} = await import('../changes')
+  const replica = fake.replica!
+  remapId(replica, 'topic', -1, 1)
+  remapId(replica, 'word', -2, 21)
+  const cursor = {version: 2 as const, epoch: 'a'.repeat(32), revision: '11', checkpoint: 'b'.repeat(32)}
+  if (transport === 'cursor') replica.cursor = cursor
+  const patient = structuredClone(replica.words[0])
+  const calm = {...patient, id: 22, term: 'calm'}
+  replica.words.push(calm)
+
+  await request('/api/words/21', {method: 'PUT', body: JSON.stringify({knowledge_level: 4, progress_source: 'study_list'})})
+  expect(refresh).not.toHaveBeenCalled()
+  const canonical = {...patient, knowledge_level: 4, updated_at: '2026-11-28T22:00:01.999Z'}
+  const otherWord = {...calm, term: additionalEdit ? 'quiet' : calm.term}
+  vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
+  fake.network.mockImplementation(async (path: string) => {
+    if (path === '/auth/session') return {csrf_token: 'test-only'}
+    if (path === '/api/offline/changes') return {entity_id: 21}
+    if (path === '/api/offline/cursor') return {version: 1, cursor: {...cursor, revision: '12'}, topics: [],
+      words: additionalEdit ? [canonical, otherWord] : [canonical], removed_word_ids: [], removed_topic_ids: []}
+    if (path.startsWith('/api/offline/snapshot')) return {version: 1, words: [canonical, otherWord], topics: replica.topics}
+    return undefined
+  })
+
+  await offline.syncOffline(manual)
+
+  expect(fake.replica?.changes).toHaveLength(0)
+  expect(fake.replica?.words).toEqual([canonical, otherWord])
+  expect(refresh).toHaveBeenCalledExactlyOnceWith(resetPage)
+})
+
 it('retains an unchanged operation after a lost response, then remaps dependencies on retry', async () => {
   const {request, offline} = await setup()
   await request('/api/words', {method: 'POST', body: JSON.stringify({term: 'calm', topic_ids: [-1], knowledge_level: 1})})

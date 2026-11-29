@@ -3,7 +3,7 @@ import {ApiError} from '@/shared/api/apiError'
 import {networkRequest, setRequestAdapter} from '@/shared/api/http'
 import {initializeMixProgress, readReplica, withOfflineLock, writeMixState, writeReplica, writeSyncState, writeWordState} from './storage'
 import {changeItem, remapId} from './changes'
-import {applySnapshotUpdate, collectSnapshotPages, fetchCatalogEpoch, fetchSnapshot, fetchSnapshotUpdate, hasMoreSnapshotRows, refreshAcceptedEdit} from './snapshotSync'
+import {applySnapshotUpdate, collectSnapshotPages, fetchCatalogEpoch, fetchSnapshot, fetchSnapshotUpdate, hasMoreSnapshotRows, refreshAcceptedEdit, snapshotChangesWordPages} from './snapshotSync'
 import {languagePreferences} from '@/features/languages/api'
 import {activeTopicIds, inLanguage, scopedReplica, listWords, wordSummary, sidebarStats, visibleWord} from './collections'
 import {ORPHAN_RECALL_ERROR} from './types'
@@ -399,6 +399,7 @@ export function syncOffline(forceRefresh = false, retryBlocked = forceRefresh): 
     status.savedAt && Date.now() - Date.parse(status.savedAt) < 5 * 60_000) return Promise.resolve()
   syncing = withOfflineLock(async () => {
     const refreshPractice = forceRefresh || Date.now() - practiceCheckedAt >= 15 * 60_000
+    let resetWordPages = forceRefresh
     const attempted = new Set<string>()
     const rebasedTopics = new Set<string>()
     let batchSupported = true
@@ -497,14 +498,14 @@ export function syncOffline(forceRefresh = false, retryBlocked = forceRefresh): 
           }
           const updated = {...applySnapshotUpdate(latest, collected), refreshPending: undefined}
           await persist(updated, false, updated.words === latest.words && updated.topics === latest.topics)
-          if (updated.words !== latest.words || updated.topics !== latest.topics) forceRefresh = true
+          resetWordPages ||= snapshotChangesWordPages(latest, updated)
           return true
         })
         if (refreshed && !more) break
       }
       notify({offline: false})
       if (refreshPractice) await refreshSavedPractice()
-      refreshQueries(forceRefresh)
+      refreshQueries(resetWordPages)
     } catch (error) {
       const networkFailure = isNetworkFailure(error)
       if (error instanceof ApiError && [401, 403].includes(error.status)) redirectIfUnauthorized(error)

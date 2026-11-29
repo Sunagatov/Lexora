@@ -1,3 +1,4 @@
+import {replaceEqualDeep} from '@tanstack/react-query'
 import {ApiError} from '@/shared/api/apiError'
 import {networkRequest} from '@/shared/api/http'
 import type {Change, Replica, Snapshot, SnapshotDelta} from './types'
@@ -98,6 +99,25 @@ export function collectSnapshotPages(previous: SnapshotDelta | undefined, next: 
 export function hasMoreSnapshotRows(update: Snapshot | SnapshotDelta) {
   return 'removed_word_ids' in update &&
     Boolean(update.has_more || update.remainingForces?.words.length || update.remainingForces?.topics.length)
+}
+
+export function snapshotChangesWordPages(previous: Replica, next: Replica): boolean {
+  if (previous.catalogEpoch && previous.catalogEpoch !== next.catalogEpoch) return true
+  if (replaceEqualDeep(previous.topics, next.topics) !== previous.topics) return true
+  if (previous.words === next.words) return false
+  if (previous.words.length !== next.words.length) return true
+
+  const previousById = new Map(previous.words.map(word => [word.id, word]))
+  return next.words.some(word => {
+    const before = previousById.get(word.id)
+    if (!before) return true
+    if (before === word) return false
+    // The rating is already visible in place. The server timestamp and the
+    // local progress source are bookkeeping for that edit.
+    const comparison = {...word, updated_at: before.updated_at}
+    if ('progress_source' in before) Object.assign(comparison, {progress_source: before.progress_source})
+    return replaceEqualDeep(before, comparison) !== before
+  })
 }
 
 export function applySnapshotUpdate(replica: Replica, update: Snapshot | SnapshotDelta): Replica {

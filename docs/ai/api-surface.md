@@ -181,7 +181,8 @@ outside the local storage lock so browsing and edits stay responsive. Each saved
 replica has an optional local revision token: discard a downloaded snapshot if a
 tab changed the copy during that download, then sync the newer changes first.
 Undo remains available for eight seconds. Visible review pages stay stable after
-knowledge changes; sorting/filtering refreshes on the next explicit navigation.
+knowledge changes, including when sync confirms the same rating with a server
+timestamp. Sorting and filtering refresh on the next explicit navigation.
 
 The Offline screen shows uploads, rejected edits and pending library refreshes.
 Rejected edits stay saved until retried or explicitly discarded. Keeping the server's
