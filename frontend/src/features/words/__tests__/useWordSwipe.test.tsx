@@ -143,7 +143,7 @@ it('cancels short swipes and respects controls that explicitly opt out', () => {
 it('requires a deliberate horizontal swipe in either direction', () => {
   expect(swipeDirection(72, 10)).toBe(4)
   expect(swipeDirection(-100, 20)).toBe(5)
-  expect(swipeDirection(50, 5)).toBeNull()
+  expect(swipeDirection(43, 5)).toBeNull()
   expect(swipeDirection(100, 90)).toBeNull()
 })
 

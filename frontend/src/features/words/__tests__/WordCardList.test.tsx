@@ -238,14 +238,14 @@ it('does not promise Release for a diagonal drag that will not save', async () =
   render(<QueryClientProvider client={new QueryClient()}><RouterProvider router={router} /></QueryClientProvider>)
   const card = document.querySelector('article')!
   card.setPointerCapture = vi.fn()
-  for (const [type, x, y] of [['pointerdown', 100, 100], ['pointermove', 120, 102], ['pointermove', 195, 180]] as const) {
+  for (const [type, x, y] of [['pointerdown', 100, 100], ['pointermove', 120, 102], ['pointermove', 195, 190]] as const) {
     const event = new Event(type, {bubbles: true})
     Object.assign(event, {pointerType: 'touch', pointerId: 1, isPrimary: true, clientX: x, clientY: y})
     fireEvent(card, event)
   }
   expect(screen.queryByText(/Release/)).toBeNull()
   const event = new Event('pointerup', {bubbles: true})
-  Object.assign(event, {pointerType: 'touch', pointerId: 1, isPrimary: true, clientX: 195, clientY: 180})
+  Object.assign(event, {pointerType: 'touch', pointerId: 1, isPrimary: true, clientX: 195, clientY: 190})
   await act(async () => { fireEvent(card, event) })
   expect(onUpdate).not.toHaveBeenCalled()
 })

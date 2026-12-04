@@ -38,7 +38,7 @@ beforeEach(() => {
 })
 
 describe('four-way gestures', () => {
-  it.each([[100, 0, 4], [-100, 0, 5], [0, -100, 3], [0, 100, 'skip'], [79, 0, null], [90, 85, null], [0, 0, null]])(
+  it.each([[100, 0, 4], [-100, 0, 5], [0, -100, 3], [0, 100, 'skip'], [43, 0, null], [90, 85, null], [0, 0, null]])(
     'maps (%s,%s) to %s and ignores short/ambiguous drags', (x, y, expected) => {
       expect(swipeAction(x as number, y as number)).toBe(expected)
     })

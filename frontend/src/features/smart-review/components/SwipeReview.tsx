@@ -11,7 +11,7 @@ import {routes} from '@/app/routes'
 import {useWordListNavigation} from '@/features/words/hooks/useWordListNavigation'
 import {useSwipeSession} from '../hooks/useSwipeSession'
 import {useMixSwipe} from '../hooks/useMixSwipe'
-import {SWIPE_DISTANCE, type SwipeRating} from '../model/swipeSession'
+import {HORIZONTAL_SWIPE_DISTANCE, SWIPE_DISTANCE, type SwipeRating} from '../model/swipeSession'
 import '../swipe.css'
 
 const ACTIONS = [
@@ -95,6 +95,7 @@ function SwipeCard({item, navigation, onAction, disabled}: {
   const swipeDisabled = disabled || !preferences.swipes
   const swipe = useMixSwipe(onAction, swipeDisabled)
   const distance = Math.max(Math.abs(swipe.drag.x), Math.abs(swipe.drag.y))
+  const threshold = Math.abs(swipe.drag.x) > Math.abs(swipe.drag.y) ? HORIZONTAL_SWIPE_DISTANCE : SWIPE_DISTANCE
   const direction = Math.abs(swipe.drag.x) > Math.abs(swipe.drag.y) ? (swipe.drag.x > 0 ? 4 : 5) : (swipe.drag.y > 0 ? 'skip' : 3)
   const preview = ACTIONS.find(action => action.value === direction)!
   const hasDrag = distance > 10
@@ -120,7 +121,7 @@ function SwipeCard({item, navigation, onAction, disabled}: {
         {hasDrag && <div className="mix-swipe-preview" aria-live="polite">{preview.arrow} {preview.label}<small>{swipe.action !== null ? 'Release to apply' : 'Keep swiping · Move back to cancel'}</small></div>}
       </article>
     </div>
-    <div className="mix-swipe-threshold" aria-hidden="true"><span style={{transform: `scaleX(${Math.min(1, distance / SWIPE_DISTANCE)})`}} /></div>
+    <div className="mix-swipe-threshold" aria-hidden="true"><span style={{transform: `scaleX(${Math.min(1, distance / threshold)})`}} /></div>
   </>
 }
 

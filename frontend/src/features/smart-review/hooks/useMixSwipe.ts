@@ -1,6 +1,7 @@
 import {useEffect, useRef} from 'react'
 import type {PointerEvent} from 'react'
 import {useDragPreview} from '@/shared/hooks/useDragPreview'
+import {useCardTouchSwipe} from '@/shared/hooks/useCardTouchSwipe'
 import {swipeAction, type SwipeRating} from '../model/swipeSession'
 
 export function useMixSwipe(onAction: (action: SwipeRating | 'skip') => void, disabled: boolean) {
@@ -8,12 +9,19 @@ export function useMixSwipe(onAction: (action: SwipeRating | 'skip') => void, di
     captured?: boolean; sideways?: boolean; scrollTop?: number} | null>(null)
   const {drag, moveDrag, clearDrag} = useDragPreview()
   function reset() { start.current = null; clearDrag() }
+  const touch = useCardTouchSwipe({disabled, exclude: 'button, a, audio, input, select, textarea, [data-no-swipe], [role="dialog"]',
+    allowVertical: target => !!target.closest('[data-mix-gesture-surface]') || !target.closest('[data-mix-scrollable="true"]'),
+    onStart() { start.current = null }, onMove: moveDrag, onReset: clearDrag,
+    onCommit(x, y) { const action = swipeAction(x, y); if (action !== null) onAction(action) },
+  })
   useEffect(() => {
     if (disabled) { start.current = null; clearDrag() }
   }, [disabled, clearDrag])
   return {drag, action: swipeAction(drag.x, drag.y),
     events: {
+      ref: touch.ref,
       onPointerDown(e: PointerEvent<HTMLElement>) {
+        if (e.pointerType === 'touch' && touch.ownsTouch()) return
         // A pinch or second touch must not finish as an accidental rating.
         if (e.pointerType === 'touch' && !e.isPrimary) { reset(); return }
         if (disabled || !e.isPrimary || (e.pointerType === 'mouse' && e.button !== 0)) return
@@ -26,6 +34,7 @@ export function useMixSwipe(onAction: (action: SwipeRating | 'skip') => void, di
         start.current = {x: e.clientX, y: e.clientY, id: e.pointerId, reading}
       },
       onPointerMove(e: PointerEvent<HTMLElement>) {
+        if (e.pointerType === 'touch' && touch.ownsTouch()) return
         const point = start.current
         if (!point || point.id !== e.pointerId) return
         if (disabled || (e.pointerType === 'mouse' && !(e.buttons & 1))) { reset(); return }
@@ -51,6 +60,7 @@ export function useMixSwipe(onAction: (action: SwipeRating | 'skip') => void, di
         moveDrag(x, y)
       },
       onPointerUp(e: PointerEvent<HTMLElement>) {
+        if (e.pointerType === 'touch' && touch.ownsTouch()) return
         if (!start.current || start.current.id !== e.pointerId) return
         const point = start.current
         let action = disabled || point.scrollTop !== undefined ? null : swipeAction(e.clientX - point.x, e.clientY - point.y)

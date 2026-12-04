@@ -1,4 +1,6 @@
 import type {StudyQueue} from '../types/studyQueueTypes'
+import {HORIZONTAL_SWIPE_DISTANCE} from '@/shared/lib/cardSwipe'
+export {HORIZONTAL_SWIPE_DISTANCE}
 
 export type SwipeRating = 3 | 4 | 5
 export type SwipeDecision = SwipeRating | 'skip' | 'reviewed'
@@ -14,9 +16,9 @@ export type SwipeSession = {
 
 export const SWIPE_DISTANCE = 80
 export function swipeAction(x: number, y: number): SwipeRating | 'skip' | null {
-  const horizontal = Math.abs(x) > Math.abs(y) * 1.25
+  const horizontal = Math.abs(x) > Math.abs(y) * 1.15
   const vertical = Math.abs(y) > Math.abs(x) * 1.25
-  if (horizontal && Math.abs(x) >= SWIPE_DISTANCE) return x > 0 ? 4 : 5
+  if (horizontal && Math.abs(x) >= HORIZONTAL_SWIPE_DISTANCE) return x > 0 ? 4 : 5
   if (vertical && Math.abs(y) >= SWIPE_DISTANCE) return y > 0 ? 'skip' : 3
   return null
 }

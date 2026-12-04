@@ -73,6 +73,16 @@ cancellation by the active pointer, keyboard activation after cancellation,
 and stopping card movement during a pending save. Vertical scrolling and
 screen-edge navigation remain available.
 
+Cards also handle native Touch Events with non-passive move/end listeners, so
+iPhone Safari and the Capacitor WebView do not depend on pointer capture alone.
+Horizontal intent locks after 8 CSS pixels and a 1.25 direction ratio; release
+commits at 44 pixels with a 1.15 ratio. Vertical-first list gestures stay native.
+The initiating finger, final release position, pinch/cancel paths and duplicate
+compatibility pointer events are checked explicitly. Accidental pointer clicks
+are suppressed for 450 ms after a drag; ordinary taps and keyboard activation
+remain available. Existing Strong/Parked ratings and Daily Mix vertical actions
+are preserved, including native scrolling in long examples.
+
 List swipes can start on card text, pronunciation/Favorite controls, the level
 badge or the actions button; a tap still activates the original control. Open
 dialogs are excluded. Daily Mix accepts gestures across its reading content,

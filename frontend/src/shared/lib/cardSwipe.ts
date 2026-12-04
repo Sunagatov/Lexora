@@ -1,0 +1,1 @@
+export const HORIZONTAL_SWIPE_DISTANCE = 44

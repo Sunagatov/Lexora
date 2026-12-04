@@ -1,11 +1,13 @@
 import {useEffect, useRef} from 'react'
 import type {PointerEvent} from 'react'
 import {useDragPreview} from '@/shared/hooks/useDragPreview'
+import {useCardTouchSwipe} from '@/shared/hooks/useCardTouchSwipe'
+import {HORIZONTAL_SWIPE_DISTANCE} from '@/shared/lib/cardSwipe'
 
-export const SWIPE_THRESHOLD = 72
+export const SWIPE_THRESHOLD = HORIZONTAL_SWIPE_DISTANCE
 
 export function swipeDirection(dx: number, dy: number): 4 | 5 | null {
-  return Math.abs(dx) >= SWIPE_THRESHOLD && Math.abs(dx) > Math.abs(dy) * 1.5 ? dx > 0 ? 4 : 5 : null
+  return Math.abs(dx) >= SWIPE_THRESHOLD && Math.abs(dx) > Math.abs(dy) * 1.15 ? dx > 0 ? 4 : 5 : null
 }
 
 function scrollOwner(element: HTMLElement) {
@@ -24,6 +26,11 @@ export function useWordSwipe(onSwipe: (level: 4 | 5) => void, disabled: boolean)
   const suppressClick = useRef(false)
   const {drag, moveDrag, clearDrag} = useDragPreview()
   function reset() { start.current = null; clearDrag() }
+  const touch = useCardTouchSwipe({disabled, exclude: 'input, select, textarea, [data-no-swipe], [role="dialog"]',
+    onStart() { start.current = null; suppressClick.current = false },
+    onMove: moveDrag, onReset: clearDrag,
+    onCommit(x, y) { const level = swipeDirection(x, y); if (level) onSwipe(level) },
+  })
   function begin(event: PointerEvent<HTMLElement>) {
     if (!event.isPrimary || (event.pointerType === 'mouse' && event.button !== 0)) return
     if (!event.currentTarget.contains(event.target as Node)
@@ -39,9 +46,11 @@ export function useWordSwipe(onSwipe: (level: 4 | 5) => void, disabled: boolean)
     }
   }, [disabled, clearDrag])
   return {
+    ref: touch.ref,
     offset: disabled ? 0 : Math.max(-120, Math.min(120, drag.x)),
     ready: !disabled && swipeDirection(drag.x, drag.y) !== null,
     onPointerDownCapture(event: PointerEvent<HTMLElement>) {
+      if (event.pointerType === 'touch' && touch.ownsTouch()) return
       if (event.pointerType === 'touch' && !event.isPrimary) {
         suppressClick.current = true
         reset()
@@ -53,6 +62,7 @@ export function useWordSwipe(onSwipe: (level: 4 | 5) => void, disabled: boolean)
       begin(event)
     },
     onPointerMove(event: PointerEvent<HTMLElement>) {
+      if (event.pointerType === 'touch' && touch.ownsTouch()) return
       const point = start.current
       if (!point || point.id !== event.pointerId) return
       if (event.pointerType === 'mouse' && (event.buttons & 1) === 0) { reset(); return }
@@ -97,6 +107,7 @@ export function useWordSwipe(onSwipe: (level: 4 | 5) => void, disabled: boolean)
       if (point.horizontal) { suppressClick.current = true; moveDrag(dx, dy) }
     },
     onPointerUp(event: PointerEvent<HTMLElement>) {
+      if (event.pointerType === 'touch' && touch.ownsTouch()) return
       const point = start.current
       if (!point || point.id !== event.pointerId) return
       // Fast flicks may reach pointerup without an intermediate pointermove.

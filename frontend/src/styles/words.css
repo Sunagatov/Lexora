@@ -553,6 +553,7 @@
 }
 
 .word-card {
+  touch-action: pan-y pinch-zoom;
   background: var(--surface);
   border: 1px solid rgba(99, 102, 241, 0.08);
   border-radius: 12px;
