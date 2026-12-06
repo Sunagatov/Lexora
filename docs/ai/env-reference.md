@@ -60,11 +60,14 @@ Other runtime settings:
 - `TRASH_RETENTION_DAYS`
 - `CORS_ALLOWED_ORIGINS`
 
-AI topic suggestion runtime settings:
+AI vocabulary enrichment and topic suggestion runtime settings:
 
 - `OPENAI_API_KEY`
 - `OPENAI_BASE_URL`
-- `OPENAI_MODEL`
+- `OPENAI_MODEL` (default `gpt-6-luna`)
+
+GPT-6 requests use bounded `max_completion_tokens`, `reasoning_effort=none`,
+and omit temperature. Dictionary lookup still precedes optional AI enrichment.
 
 ## Frontend Build/Runtime Config
 

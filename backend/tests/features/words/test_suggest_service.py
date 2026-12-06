@@ -74,14 +74,18 @@ def test_suggest_topic_for_word_returns_case_insensitive_match(monkeypatch) -> N
 
     monkeypatch.setattr(suggest_service.settings, "openai_api_key", "token")
     monkeypatch.setattr(suggest_service.settings, "openai_base_url", "https://example.test")
-    monkeypatch.setattr(suggest_service.settings, "openai_model", "gpt-test")
+    monkeypatch.setattr(suggest_service.settings, "openai_model", "gpt-6-luna")
     monkeypatch.setattr(suggest_service.httpx, "AsyncClient", FakeAsyncClient)
 
     result = asyncio.run(suggest_service.suggest_topic_for_word(db, "plane", "самолет"))
 
     assert result == "Travel"
     assert FakeAsyncClient.last_request["url"] == "https://example.test/chat/completions"
-    assert FakeAsyncClient.last_request["json"]["model"] == "gpt-test"
+    assert FakeAsyncClient.last_request["json"]["model"] == "gpt-6-luna"
+    assert FakeAsyncClient.last_request["json"]["max_completion_tokens"] == 40
+    assert FakeAsyncClient.last_request["json"]["reasoning_effort"] == "none"
+    assert "max_tokens" not in FakeAsyncClient.last_request["json"]
+    assert "temperature" not in FakeAsyncClient.last_request["json"]
     assert "Word: plane" in FakeAsyncClient.last_request["json"]["messages"][1]["content"]
     assert "Translation: самолет" in FakeAsyncClient.last_request["json"]["messages"][1]["content"]
     assert "- Travel" in FakeAsyncClient.last_request["json"]["messages"][1]["content"]

@@ -69,6 +69,7 @@ def test_missing_or_retired_credentials_never_make_request(monkeypatch, base, ke
 def test_fallback_parses_or_rejects_provider_output(monkeypatch, content, finish, expected):
     monkeypatch.setattr(openai_client.settings, "openai_base_url", "https://api.openai.com/v1")
     monkeypatch.setattr(openai_client.settings, "openai_api_key", "test-key")
+    monkeypatch.setattr(openai_client.settings, "openai_model", "gpt-6-luna")
     captured = {}
 
     async def handler(request):
@@ -87,3 +88,7 @@ def test_fallback_parses_or_rejects_provider_output(monkeypatch, content, finish
     assert "Russian" in captured["messages"][0]["content"]
     assert "Spanish" in captured["messages"][0]["content"]
     assert captured["messages"][1]["content"] == "hola"
+    assert captured["max_completion_tokens"] == 1800
+    assert captured["reasoning_effort"] == "none"
+    assert "max_tokens" not in captured
+    assert "temperature" not in captured

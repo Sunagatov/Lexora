@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.features.languages.catalog import LANGUAGES, learning_language
 from app.features.topics.model import Topic
+from app.features.words.openai_options import completion_options
 from app.features.words.suggest.exceptions import (
     AiMalformedResponseError,
     AiNotConfiguredError,
@@ -56,7 +57,7 @@ async def suggest_topic_for_word(db: Session, term: str, translation: str) -> st
     try:
         async with httpx.AsyncClient(timeout=AI_REQUEST_TIMEOUT_SECONDS) as client:
             response = await client.post(
-                f"{settings.openai_base_url}/chat/completions",
+                f"{settings.openai_base_url.rstrip('/')}/chat/completions",
                 headers={
                     "Authorization": f"Bearer {settings.openai_api_key}",
                     "Content-Type": "application/json",
@@ -67,8 +68,7 @@ async def suggest_topic_for_word(db: Session, term: str, translation: str) -> st
                         {"role": "system", "content": SYSTEM_PROMPT},
                         {"role": "user", "content": user_message},
                     ],
-                    "max_tokens": 40,
-                    "temperature": 0,
+                    **completion_options(settings.openai_model, 40, 0),
                 },
             )
             response.raise_for_status()

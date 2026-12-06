@@ -9,6 +9,7 @@ from app.features.words.enrich.gemini_client import (
     enrichment_prompt,
     parse_enrichment_text,
 )
+from app.features.words.openai_options import completion_options
 from app.shared.config import settings
 
 logger = logging.getLogger(__name__)
@@ -35,8 +36,7 @@ async def fetch_openai(term: str, language: str = "en", translation_language: st
                         {"role": "user", "content": term},
                     ],
                     "response_format": {"type": "json_object"},
-                    "temperature": 0.2,
-                    "max_tokens": 1800,
+                    **completion_options(settings.openai_model, 1800, 0.2),
                 },
             )
             response.raise_for_status()
