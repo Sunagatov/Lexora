@@ -38,13 +38,13 @@ beforeEach(() => {
   vi.mocked(fetchWordKnowledgeSummary).mockResolvedValue({total: 1, scope_total: 1, level_counts: {3: 1}})
 })
 
-it('renders word cards at tablet widths where CSS hides the table', async () => {
+it('renders dictionary rows at tablet widths where CSS hides the table', async () => {
   const mediaQuery = window.matchMedia('(max-width: 860px)')
   vi.spyOn(window, 'matchMedia').mockImplementation(query => ({
     ...mediaQuery, media: query, matches: 820 <= Number(query.match(/max-width: ([0-9]+)px/)?.[1] ?? 0),
   }))
   const {container} = render(<AllWordsPage />, {wrapper: Wrapper})
-  await waitFor(() => expect(container.querySelector('.word-card .word-term')?.textContent).toBe('alpha'))
+  await waitFor(() => expect(container.querySelector('.dictionary-row-title strong')?.textContent).toBe('alpha'))
   expect(container.querySelector('table')).toBeNull()
 })
 
@@ -139,25 +139,28 @@ it.each([false, true])('keeps each word locked until its own rating save finishe
     else finishBravo = resolve
   }))
   const {container} = render(<AllWordsPage />, {wrapper: Wrapper})
-  const selector = mobile ? '.word-card' : 'tr.word-row'
+  const selector = mobile ? '.dictionary-word-row' : 'tr.word-row'
   await waitFor(() => expect(container.querySelectorAll(selector).length).toBe(2))
   const rows = Array.from(container.querySelectorAll<HTMLElement>(selector))
   for (const row of rows) {
-    fireEvent.click(within(row).getByRole('button', {name: 'Okay'}))
+    if (mobile) fireEvent.click(row.querySelector('.dictionary-row-disclosure')!)
+    fireEvent.click(within(row).getByRole('button', {name: mobile ? /Knowledge level for .*: Okay/ : 'Okay'}))
     fireEvent.click(screen.getByRole('button', {name: 'Strong'}))
   }
-  const alphaRating = await within(rows[0]).findByRole('button', {name: 'Strong'})
+  if (mobile) fireEvent.click(rows[0].querySelector('.dictionary-row-disclosure')!)
+  const alphaRating = await within(rows[0]).findByRole('button', {name: mobile ? /Knowledge level for .*: Strong/ : 'Strong'})
   expect((alphaRating as HTMLButtonElement).disabled).toBe(true)
   await waitFor(() => expect(updateWordKnowledgeLevel).toHaveBeenCalledWith(bravo.id, 4, 'manual'))
   await act(async () => { finishBravo({...bravo, knowledge_level: 4}) })
   expect((alphaRating as HTMLButtonElement).disabled).toBe(true)
-  expect((within(rows[1]).getByRole('button', {name: 'Strong'}) as HTMLButtonElement).disabled).toBe(false)
+  if (mobile) expect(within(rows[1]).getByRole('img', {name: 'Knowledge level: Strong'})).toBeTruthy()
+  else expect((within(rows[1]).getByRole('button', {name: 'Strong'}) as HTMLButtonElement).disabled).toBe(false)
   fireEvent.click(alphaRating)
   expect(screen.queryByRole('group', {name: 'Knowledge level'})).toBeNull()
   expect(updateWordKnowledgeLevel).toHaveBeenCalledTimes(2)
   expect(batchUpdateWords).not.toHaveBeenCalled()
   await act(async () => { finishAlpha({...alpha, knowledge_level: 4}) })
-  expect((within(rows[0]).getByRole('button', {name: 'Strong'}) as HTMLButtonElement).disabled).toBe(false)
+  expect((within(rows[0]).getByRole('button', {name: mobile ? /Knowledge level for .*: Strong/ : 'Strong'}) as HTMLButtonElement).disabled).toBe(false)
 })
 
 it('prevents individual rating saves while a bulk update is pending', async () => {

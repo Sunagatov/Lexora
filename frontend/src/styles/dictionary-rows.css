@@ -1,0 +1,57 @@
+/* Only All Words uses this flat dictionary surface. */
+.dictionary-word-list { background: var(--surface); }
+.dictionary-word-row {
+  position: relative;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  touch-action: pan-y pinch-zoom;
+}
+.dictionary-word-row.is-expanded { background: var(--accent-light); }
+.dictionary-row-summary { display: flex; align-items: center; gap: 6px; padding: 9px 10px; }
+.dictionary-row-disclosure {
+  flex: 1; min-width: 0; padding: 0; margin: 0; border: 0; border-radius: 4px;
+  background: transparent; color: inherit; font: inherit; text-align: start;
+  white-space: normal; overflow-wrap: anywhere; cursor: pointer;
+  user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
+}
+.dictionary-row-disclosure:hover, .dictionary-row-disclosure:active { background: transparent; transform: none; }
+.dictionary-row-title { display: block; line-height: 1.35; }
+.dictionary-row-title strong { font-size: 1.08rem; font-weight: 700; }
+.dictionary-row-title .word-easy-pronunciation { display: inline; margin-inline-start: .2em; font-size: .83rem; font-weight: 400; color: var(--text-2); }
+.dictionary-short-meaning {
+  display: block; margin-top: 2px; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; font-size: .9rem; line-height: 1.35; color: var(--text-2);
+}
+.dictionary-row-speak {
+  display: inline-flex; align-items: center; justify-content: center;
+  flex: 0 0 44px; width: 44px; height: 44px; padding: 0; border: 0;
+  border-radius: 8px; background: transparent; color: var(--text-2);
+}
+.dictionary-row-speak:hover, .dictionary-row-speak.is-speaking { background: var(--accent-light); color: var(--accent); transform: none; }
+.dictionary-level-dot { width: 8px; height: 8px; flex: 0 0 8px; margin-inline: 3px; border-radius: 50%; background: var(--text-3); }
+.dictionary-level-dot.level-1 { background: #ef4444; }
+.dictionary-level-dot.level-3 { background: #8b5cf6; }
+.dictionary-level-dot.level-4 { background: #10b981; }
+.dictionary-level-dot.level-5 { background: #94a3b8; }
+.dictionary-row-details { padding: 0 10px 12px; overflow-wrap: anywhere; }
+.dictionary-row-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; border-top: 1px solid var(--border); padding-top: 8px; }
+.dictionary-row-tools .header-badge { display: inline-flex; align-items: center; min-height: 24px; padding: 3px 7px; font-size: .72rem; }
+.dictionary-row-tools .level-badge-btn { min-height: 36px; }
+.dictionary-row-secondary-actions { display: inline-flex; align-items: center; margin-inline-start: auto; }
+.dictionary-row-secondary-actions button { min-width: 44px; min-height: 44px; }
+.dictionary-definition, .dictionary-translations, .dictionary-notes { margin: 8px 0; font-size: .9rem; line-height: 1.5; white-space: pre-line; }
+.dictionary-translations, .dictionary-notes { color: var(--text-2); }
+.dictionary-examples { margin-top: 12px; }
+.dictionary-examples h3 { margin: 0 0 4px; font-size: .7rem; text-transform: uppercase; letter-spacing: .06em; color: var(--text-3); }
+.dictionary-examples ul { list-style: none; padding: 0; margin: 0; }
+.dictionary-examples li { margin-top: 6px; font-size: .9rem; line-height: 1.5; white-space: pre-line; }
+.dictionary-word-page-link { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; color: var(--accent); font-size: .9rem; font-weight: 650; text-decoration: none; }
+.dictionary-row-disclosure:focus-visible, .dictionary-row-speak:focus-visible, .dictionary-word-page-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.dictionary-word-list .dictionary-swipe-shell { border-radius: 0; }
+.dictionary-word-list .dictionary-swipe-shell + .dictionary-swipe-shell { margin-top: 0; }
+.dictionary-row-slide { transform: translateX(var(--swipe-x, 0px)); transition: transform 180ms ease-out; }
+.dictionary-row-slide.vocabulary-dragging { transition: none; will-change: transform; }
+.dictionary-word-row.vocabulary-dragging .dictionary-row-speak { visibility: hidden; }
+.dictionary-swipe-feedback { position: absolute; inset: 0; display: grid; place-items: center; background: var(--surface); color: var(--accent); font-size: .9rem; pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { .dictionary-row-slide { transition: none; } }

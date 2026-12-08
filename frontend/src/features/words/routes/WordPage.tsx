@@ -12,6 +12,7 @@ import {WordPageView} from '@/features/words/components/WordPageView'
 import {UnsavedWordDialog} from '@/features/words/components/UnsavedWordDialog'
 import {WordPageFooterNav, WordPageHero, WordPageSkeleton} from '@/features/words/components/WordPageChrome'
 import type {WordLocationState} from '@/features/words/hooks/useWordListNavigation'
+import {wordListReturnState} from '@/features/words/hooks/useWordListNavigation'
 
 export function WordPage() {
   const navigate = useNavigate()
@@ -26,7 +27,7 @@ export function WordPage() {
     },
     onDeleteSuccess: (destinationTopicSlug) => {
       navigate(returnTo ?? (destinationTopicSlug ? routes.topic(destinationTopicSlug) : routes.home), {
-        replace: true, state: {wordListScrollTop: returnTo?.scrollTop},
+        replace: true, state: wordListReturnState(returnTo),
       })
     },
   })
@@ -53,7 +54,7 @@ export function WordPage() {
   if (s.isLoading) return <WordPageSkeleton />
   if (s.loadError) return <div className="word-page"><div className="word-page-inner">
     <button type="button" className="word-page-back-btn" onClick={() => navigate(returnTo ?? routes.home,
-      {replace: true, state: {wordListScrollTop: returnTo?.scrollTop}})}>← Back</button>
+      {replace: true, state: wordListReturnState(returnTo)})}>← Back</button>
     <div role="alert" className="wp-save-error">
       Failed to load word. Please try again.
       <button type="button" className="btn btn-ghost" onClick={s.retry}>Retry</button>
@@ -110,7 +111,7 @@ export function WordPage() {
         isSpeaking={isSpeaking}
         onBack={() => editing
           ? navigate(routes.word(s.wordId), {replace: true, state: location.state})
-          : navigate(returnTo ?? backRoute, {replace: true, state: {wordListScrollTop: returnTo?.scrollTop}})}
+          : navigate(returnTo ?? backRoute, {replace: true, state: wordListReturnState(returnTo)})}
         onEdit={() => navigate(routes.editWord(s.wordId), {state: location.state})}
         onSpeak={handleSpeak}
         hasSpeechSynthesis={hasSpeechSynthesis}

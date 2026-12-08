@@ -27,7 +27,7 @@ export function useWordSwipe(onSwipe: (level: 4 | 5) => void, disabled: boolean,
   const suppressClick = useRef(false)
   const {drag, dragging, moveDrag, clearDrag} = useDragPreview()
   const exclude = 'input, select, textarea, [data-no-swipe], [role="dialog"]'
-    + (excludeControls ? ', button, audio, [role="button"], [contenteditable], a[href]:not(.word-card-body-tap)' : '')
+    + (excludeControls ? ', button:not([data-word-swipe-summary]), audio, [role="button"], [contenteditable], a[href]:not(.word-card-body-tap)' : '')
   function reset() { start.current = null; clearDrag() }
   const touch = useCardTouchSwipe({disabled, exclude,
     onStart() { start.current = null; suppressClick.current = false },

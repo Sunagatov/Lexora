@@ -83,9 +83,8 @@ are suppressed for 450 ms after a drag; ordinary taps and keyboard activation
 remain available. Existing Strong/Parked ratings and Daily Mix vertical actions
 are preserved, including native scrolling in long examples.
 
-List swipes can start on card text, pronunciation/Favorite controls, the level
-badge or the actions button; a tap still activates the original control. Open
-dialogs are excluded. Daily Mix accepts gestures across its reading content,
+Regular list swipes start on reading text; speaker, Favorite, level and menu
+controls are excluded. Open dialogs are excluded. Daily Mix accepts gestures across its reading content,
 not only the word heading. Long examples keep native vertical scrolling and
 horizontal rating gestures; the heading retains four-way review gestures.
 When the content fits again after a resize, four-way gestures resume across it.
@@ -139,3 +138,31 @@ collect error message text, request URLs, headers, bodies, form values, user IDs
 or session IDs. Each page has a 60-signal/minute limit; telemetry failures do
 not change application requests. Server routing, ingestion limits and dashboard
 configuration belong to Vault.
+
+## All Words dictionary rows
+
+At widths up to 860 px, All Words uses a single flat surface with 9 px row
+padding and dividers. Each collapsed row has a bold wrapping term, pronunciation,
+one Russian meaning (or its existing translation when Russian is unavailable),
+a speaker and a noninteractive, screen-reader-labelled knowledge dot. Other
+collections, Daily Word Mix and the desktop table retain their existing layouts.
+
+The term/meaning area is one keyboard-accessible disclosure, with at most one
+word expanded. Its details contain the stored definition, translations, examples,
+notes, lexical badges, Favorite/menu actions and the existing LevelDropdown.
+Level saves retain the existing optimistic update, pending lock and rollback/error
+handling, so the dot and pill follow the same cached word. Data is never enriched
+or rewritten to populate the row.
+
+Only the expanded details contain the same-tab Open word page link. Existing
+list context carries the stable expanded word ID and scroll position; both the
+word page Back control and browser Back restore the filters, page, scroll and
+expanded row. Closing/reopening a row does not replay an older restored scroll.
+Expansion is cleared when its word leaves the loaded visible page.
+
+All Words swipe mappings remain right = Strong (4), left = Parked (5), including
+both feedback styles. The disclosure explicitly allows swipes; speakers and
+expanded actions do not. Drag-generated clicks cannot toggle the disclosure,
+while ordinary taps, keyboard activation, native vertical scroll and pinch zoom
+remain available. Regressions cover disclosure/navigation, action isolation,
+save success/error, overlapping pending saves and the unchanged shared card paths.

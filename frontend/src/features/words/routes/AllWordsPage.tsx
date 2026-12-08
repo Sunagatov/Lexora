@@ -1,7 +1,7 @@
 import {languageProfile} from '@/features/languages/api'
 import {useEffect, useMemo, useRef, useState} from 'react'
 import {useQuery, useQueryClient} from '@tanstack/react-query'
-import {Link, useNavigate} from 'react-router-dom'
+import {Link, useLocation, useNavigate} from 'react-router-dom'
 import type {WordKnowledgeLevel} from '@/features/words/types/wordTypes'
 import type {Topic} from '@/features/topics/types/topicTypes'
 import {batchUpdateWords} from '@/features/words/api/wordsApi'
@@ -11,7 +11,7 @@ import {LEVEL_LABELS, LEVELS, levelClass} from '@/features/words/model/wordDomai
 import {LevelDropdown} from '@/features/words/components/LevelDropdown'
 import {WordSummaryContent} from '@/features/words/components/WordSummaryContent'
 import {WordCollectionToolbar} from '@/features/words/components/WordCollectionToolbar'
-import {WordCardList} from '@/features/words/components/WordCardList'
+import {DictionaryWordList} from '@/features/words/components/DictionaryWordList'
 import {WordPagination} from '@/features/words/components/WordPagination'
 import {useVocabulary} from '@/features/words/hooks/useVocabulary'
 import {useWordUpdate} from '@/features/words/hooks/useWordUpdate'
@@ -26,6 +26,7 @@ import {useWordListNavigation, useWordListScrollRestore} from '@/features/words/
 
 export function AllWordsPage() {
   const navigate = useNavigate()
+  const location = useLocation()
   const queryClient = useQueryClient()
   const s = useVocabulary()
   const update = useWordUpdate(() => {}, 'manual')
@@ -55,6 +56,22 @@ export function AllWordsPage() {
   const navigation = useWordListNavigation(undefined, wordList)
   const totalPages = s.totalPages
   const loading = wordsQuery.isLoading || wordsQuery.isPlaceholderData
+  const expandedWordId = (location.state as {wordListExpandedId?: number | null} | null)?.wordListExpandedId ?? null
+  function toggleExpanded(wordId: number) {
+    navigate({pathname: location.pathname, search: location.search}, {
+      replace: true, preventScrollReset: true,
+      state: {...location.state, wordListExpandedId: expandedWordId === wordId ? null : wordId,
+        wordListScrollTop: undefined},
+    })
+  }
+  useEffect(() => {
+    if (!loading && wordsQuery.isSuccess && expandedWordId !== null && !words.some(word => word.id === expandedWordId)) {
+      navigate({pathname: location.pathname, search: location.search}, {
+        replace: true, preventScrollReset: true,
+        state: {...location.state, wordListExpandedId: null, wordListScrollTop: undefined},
+      })
+    }
+  }, [loading, wordsQuery.isSuccess, words, expandedWordId, location, navigate])
   useWordListScrollRestore(loading)
   const loadError = wordsQuery.isError ? 'Failed to load words. Please try again.'
     : topicsQuery.isError ? 'Failed to load topics. Please try again.'
@@ -184,7 +201,8 @@ export function AllWordsPage() {
           actions={hasFilters ? [{label: 'Reset filters', onClick: resetFilters, variant: 'secondary'}] : [{label: 'Back Home', onClick: () => navigate(routes.home), variant: 'secondary'}]}
         />
       ) : (
-        isMobile ? <WordCardList words={words} wordList={wordList} pendingWordId={null}
+        isMobile ? <DictionaryWordList words={words} wordList={wordList}
+          expandedWordId={expandedWordId} onToggleExpanded={toggleExpanded}
           pendingWordIds={bulkPending ? new Set(words.map(word => word.id)) : pendingWordIds} onUpdate={handleLevelChange} />
         : <div className="word-table-wrap">
           <table className="word-table" aria-label="All words table">
