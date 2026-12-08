@@ -3,9 +3,9 @@ import {swipeDirection, useWordSwipe} from '../hooks/useWordSwipe'
 import {createPortal} from 'react-dom'
 
 function ScrollableCard({onSwipe, disabled = false}: {onSwipe: (level: 4 | 5) => void; disabled?: boolean}) {
-  const {offset, ready, ...events} = useWordSwipe(onSwipe, disabled)
+  const {offset, ready, dragging, ...events} = useWordSwipe(onSwipe, disabled)
   return <div data-testid="scroller" style={{overflowY: 'auto'}}>
-    <article {...events} data-testid="card" data-ready={ready}><a>scroll word {offset}</a></article>
+    <article {...events} data-testid="card" data-ready={ready} data-dragging={dragging}><a>scroll word {offset}</a></article>
   </div>
 }
 
@@ -62,11 +62,11 @@ function touch(element: HTMLElement, type: string, x: number, y: number) {
   fireEvent(element, event)
 }
 
-it.each(['Weak', 'Actions'])('allows a deliberate swipe from the %s control and preserves the next tap', label => {
+it.each(['Weak', 'Actions'])('ignores drags from the %s control and preserves the next tap', label => {
   const onSwipe = vi.fn(), click = vi.fn()
   function Card() {
-    const {offset, ready, ...events} = useWordSwipe(onSwipe, false)
-    return <article {...events} data-testid="card" data-ready={ready}>{offset}
+    const {offset, ready, dragging, ...events} = useWordSwipe(onSwipe, false)
+    return <article {...events} data-testid="card" data-ready={ready} data-dragging={dragging}>{offset}
       <button onPointerDown={e => e.stopPropagation()} onClick={click}>{label}</button>
     </article>
   }
@@ -77,17 +77,17 @@ it.each(['Weak', 'Actions'])('allows a deliberate swipe from the %s control and 
   touch(button, 'pointermove', 130, 103)
   touch(card, 'pointerup', 130, 103)
   fireEvent.click(button, {detail: 1})
-  expect(onSwipe).toHaveBeenCalledExactlyOnceWith(5)
-  expect(click).not.toHaveBeenCalled()
+  expect(onSwipe).not.toHaveBeenCalled()
+  expect(click).toHaveBeenCalledOnce()
   touch(button, 'pointerdown', 280, 100)
   touch(button, 'pointerup', 280, 100)
   fireEvent.click(button, {detail: 1})
-  expect(click).toHaveBeenCalledOnce()
+  expect(click).toHaveBeenCalledTimes(2)
 })
 
 it('cancels a list rating when a second finger arrives', () => {
   const onSwipe = vi.fn()
-  function Card() { const {offset, ready, ...events} = useWordSwipe(onSwipe, false); return <article {...events} data-testid="card" data-ready={ready}>{offset}</article> }
+  function Card() { const {offset, ready, dragging, ...events} = useWordSwipe(onSwipe, false); return <article {...events} data-testid="card" data-ready={ready} data-dragging={dragging}>{offset}</article> }
   render(<Card />)
   const card = screen.getByTestId('card')
   card.setPointerCapture = vi.fn()
@@ -102,7 +102,7 @@ it('cancels a list rating when a second finger arrives', () => {
 
 it('does not rate a word from a portalled menu', () => {
   const onSwipe = vi.fn()
-  function Card() { const {offset, ready, ...events} = useWordSwipe(onSwipe, false); return <article {...events} data-testid="card" data-ready={ready}>{offset}{createPortal(<div role="dialog"><a>Menu item</a></div>, document.body)}</article> }
+  function Card() { const {offset, ready, dragging, ...events} = useWordSwipe(onSwipe, false); return <article {...events} data-testid="card" data-ready={ready} data-dragging={dragging}>{offset}{createPortal(<div role="dialog"><a>Menu item</a></div>, document.body)}</article> }
   render(<Card />)
   const card = screen.getByTestId('card'), menu = screen.getByText('Menu item')
   card.setPointerCapture = vi.fn()
@@ -115,7 +115,7 @@ it('does not rate a word from a portalled menu', () => {
 it.each([[100, 195, 4], [195, 100, 5]])('commits a touch gesture from %s to %s and suppresses the link click', async (start, end, level) => {
   const onSwipe = vi.fn(), click = vi.fn()
   window.matchMedia = vi.fn().mockReturnValue({matches: true})
-  function Card() { const {offset, ready, ...events} = useWordSwipe(onSwipe, false); return <article {...events} data-testid="card" data-ready={ready}><a onClick={click}>word {offset}</a></article> }
+  function Card() { const {offset, ready, dragging, ...events} = useWordSwipe(onSwipe, false); return <article {...events} data-testid="card" data-ready={ready} data-dragging={dragging}><a onClick={click}>word {offset}</a></article> }
   render(<Card />)
   const card = screen.getByTestId('card')
   card.setPointerCapture = vi.fn()
@@ -131,7 +131,7 @@ it.each([[100, 195, 4], [195, 100, 5]])('commits a touch gesture from %s to %s a
 it('cancels short swipes and respects controls that explicitly opt out', () => {
   const onSwipe = vi.fn()
   window.matchMedia = vi.fn().mockReturnValue({matches: true})
-  function Card() { const {offset, ready, ...events} = useWordSwipe(onSwipe, false); return <article {...events} data-testid="card" data-ready={ready}><button data-no-swipe>Speak</button><span>{offset}</span></article> }
+  function Card() { const {offset, ready, dragging, ...events} = useWordSwipe(onSwipe, false); return <article {...events} data-testid="card" data-ready={ready} data-dragging={dragging}><button data-no-swipe>Speak</button><span>{offset}</span></article> }
   render(<Card />)
   const card = screen.getByTestId('card')
   card.setPointerCapture = vi.fn()
@@ -150,7 +150,7 @@ it('requires a deliberate horizontal swipe in either direction', () => {
 it('keeps swiping when the inner word link loses its implicit touch capture', () => {
   const onSwipe = vi.fn()
   window.matchMedia = vi.fn().mockReturnValue({matches: true})
-  function Card() { const {offset, ready, ...events} = useWordSwipe(onSwipe, false); return <article {...events} data-testid="card" data-ready={ready}><a href="/words/1">word {offset}</a></article> }
+  function Card() { const {offset, ready, dragging, ...events} = useWordSwipe(onSwipe, false); return <article {...events} data-testid="card" data-ready={ready} data-dragging={dragging}><a className="word-card-body-tap" href="/words/1">word {offset}</a></article> }
   render(<Card />)
   const card = screen.getByTestId('card'), link = screen.getByRole('link')
   card.setPointerCapture = vi.fn()
@@ -165,7 +165,7 @@ it('keeps swiping when the inner word link loses its implicit touch capture', ()
 
 it('also accepts a primary mouse drag on a visible card', () => {
   const onSwipe = vi.fn()
-  function Card() { const {offset, ready, ...events} = useWordSwipe(onSwipe, false); return <article {...events} data-testid="card" data-ready={ready}>word {offset}</article> }
+  function Card() { const {offset, ready, dragging, ...events} = useWordSwipe(onSwipe, false); return <article {...events} data-testid="card" data-ready={ready} data-dragging={dragging}>word {offset}</article> }
   render(<Card />)
   const card = screen.getByTestId('card')
   card.setPointerCapture = vi.fn()
@@ -179,7 +179,7 @@ it('also accepts a primary mouse drag on a visible card', () => {
 
 it.each(['pointercancel', 'lostpointercapture'])('cancels when the card itself receives %s', type => {
   const onSwipe = vi.fn()
-  function Card() { const {offset, ready, ...events} = useWordSwipe(onSwipe, false); return <article {...events} data-testid="card" data-ready={ready}>word {offset}</article> }
+  function Card() { const {offset, ready, dragging, ...events} = useWordSwipe(onSwipe, false); return <article {...events} data-testid="card" data-ready={ready} data-dragging={dragging}>word {offset}</article> }
   render(<Card />)
   const card = screen.getByTestId('card')
   card.setPointerCapture = vi.fn()
@@ -194,7 +194,7 @@ it.each(['pointercancel', 'lostpointercapture'])('cancels when the card itself r
 it('keeps taps, vertical movement and interactive controls available', () => {
   const swipe = vi.fn(), click = vi.fn()
   window.matchMedia = vi.fn().mockReturnValue({matches: true})
-  function Card() { const {offset, ready, ...events} = useWordSwipe(swipe, false); return <article {...events} data-testid="card" data-ready={ready}><a onClick={click}>word {offset}</a><button>Speak</button></article> }
+  function Card() { const {offset, ready, dragging, ...events} = useWordSwipe(swipe, false); return <article {...events} data-testid="card" data-ready={ready} data-dragging={dragging}><a onClick={click}>word {offset}</a><button>Speak</button></article> }
   render(<Card />)
   fireEvent.click(screen.getByText('word 0'))
   expect(click).toHaveBeenCalledOnce()
@@ -212,7 +212,7 @@ it('keeps taps, vertical movement and interactive controls available', () => {
 
 it('does not swallow the next button tap after a cancelled drag', () => {
   const onSwipe = vi.fn(), click = vi.fn()
-  function Card() { const {offset, ready, ...events} = useWordSwipe(onSwipe, false); return <article {...events} data-testid="card" data-ready={ready}><span>word {offset}</span><button onClick={click}>Level</button></article> }
+  function Card() { const {offset, ready, dragging, ...events} = useWordSwipe(onSwipe, false); return <article {...events} data-testid="card" data-ready={ready} data-dragging={dragging}><span>word {offset}</span><button onClick={click}>Level</button></article> }
   render(<Card />)
   const card = screen.getByTestId('card'), button = screen.getByRole('button')
   card.setPointerCapture = vi.fn()
@@ -229,7 +229,7 @@ it('does not swallow the next button tap after a cancelled drag', () => {
 
 it('keeps keyboard activation available after a cancelled drag', () => {
   const onSwipe = vi.fn(), click = vi.fn()
-  function Card() { const {offset, ready, ...events} = useWordSwipe(onSwipe, false); return <article {...events} data-testid="card" data-ready={ready}><a onClick={click}>word {offset}</a></article> }
+  function Card() { const {offset, ready, dragging, ...events} = useWordSwipe(onSwipe, false); return <article {...events} data-testid="card" data-ready={ready} data-dragging={dragging}><a onClick={click}>word {offset}</a></article> }
   render(<Card />)
   const card = screen.getByTestId('card')
   card.setPointerCapture = vi.fn()
@@ -243,7 +243,7 @@ it('keeps keyboard activation available after a cancelled drag', () => {
 
 it('does not cancel the active swipe when a different pointer is cancelled', () => {
   const onSwipe = vi.fn()
-  function Card() { const {offset, ready, ...events} = useWordSwipe(onSwipe, false); return <article {...events} data-testid="card" data-ready={ready}>word {offset}</article> }
+  function Card() { const {offset, ready, dragging, ...events} = useWordSwipe(onSwipe, false); return <article {...events} data-testid="card" data-ready={ready} data-dragging={dragging}>word {offset}</article> }
   render(<Card />)
   const card = screen.getByTestId('card')
   card.setPointerCapture = vi.fn()
@@ -258,7 +258,7 @@ it('does not cancel the active swipe when a different pointer is cancelled', () 
 
 it('waits for a clear horizontal direction before capturing a diagonal drag', () => {
   const onSwipe = vi.fn()
-  function Card() { const {offset, ready, ...events} = useWordSwipe(onSwipe, false); return <article {...events} data-testid="card" data-ready={ready}>word {offset}</article> }
+  function Card() { const {offset, ready, dragging, ...events} = useWordSwipe(onSwipe, false); return <article {...events} data-testid="card" data-ready={ready} data-dragging={dragging}>word {offset}</article> }
   render(<Card />)
   const card = screen.getByTestId('card')
   card.setPointerCapture = vi.fn()
@@ -273,7 +273,7 @@ it('waits for a clear horizontal direction before capturing a diagonal drag', ()
 
 it('stops moving a card when saving disables it during a drag', () => {
   const onSwipe = vi.fn()
-  function Card({disabled}: {disabled: boolean}) { const {offset, ready, ...events} = useWordSwipe(onSwipe, disabled); return <article {...events} data-testid="card" data-ready={ready}>word {offset}</article> }
+  function Card({disabled}: {disabled: boolean}) { const {offset, ready, dragging, ...events} = useWordSwipe(onSwipe, disabled); return <article {...events} data-testid="card" data-ready={ready} data-dragging={dragging}>word {offset}</article> }
   const {rerender} = render(<Card disabled={false} />)
   const card = screen.getByTestId('card')
   card.setPointerCapture = vi.fn()
@@ -289,7 +289,7 @@ it('stops moving a card when saving disables it during a drag', () => {
 
 it('cancels a swipe dragged back below the threshold without opening the word', async () => {
   const onSwipe = vi.fn(), click = vi.fn()
-  function Card() { const {offset, ready, ...events} = useWordSwipe(onSwipe, false); return <article {...events} data-testid="card" data-ready={ready}><a onClick={click}>word {offset}</a></article> }
+  function Card() { const {offset, ready, dragging, ...events} = useWordSwipe(onSwipe, false); return <article {...events} data-testid="card" data-ready={ready} data-dragging={dragging}><a onClick={click}>word {offset}</a></article> }
   render(<Card />)
   const card = screen.getByTestId('card')
   card.setPointerCapture = vi.fn()
@@ -306,7 +306,7 @@ it('cancels a swipe dragged back below the threshold without opening the word', 
 
 it('leaves vertical scrolling and screen-edge navigation alone', () => {
   const onSwipe = vi.fn()
-  function Card() { const {offset, ready, ...events} = useWordSwipe(onSwipe, false); return <article {...events} data-testid="card" data-ready={ready}>word {offset}</article> }
+  function Card() { const {offset, ready, dragging, ...events} = useWordSwipe(onSwipe, false); return <article {...events} data-testid="card" data-ready={ready} data-dragging={dragging}>word {offset}</article> }
   render(<Card />)
   const card = screen.getByTestId('card')
   card.setPointerCapture = vi.fn()
@@ -323,7 +323,7 @@ it('leaves vertical scrolling and screen-edge navigation alone', () => {
 
 it.each([[135, 128], [105, 130]])('does not open the word after a non-swipe drag ending at %s,%s', (x, y) => {
   const onSwipe = vi.fn(), click = vi.fn()
-  function Card() { const {offset, ready, ...events} = useWordSwipe(onSwipe, false); return <article {...events} data-testid="card" data-ready={ready}><a onClick={click}>word {offset}</a></article> }
+  function Card() { const {offset, ready, dragging, ...events} = useWordSwipe(onSwipe, false); return <article {...events} data-testid="card" data-ready={ready} data-dragging={dragging}><a onClick={click}>word {offset}</a></article> }
   render(<Card />)
   const card = screen.getByTestId('card')
   card.setPointerCapture = vi.fn()
@@ -338,7 +338,7 @@ it.each([[135, 128], [105, 130]])('does not open the word after a non-swipe drag
 
 it('does not resume an old gesture after a saving lock is released', () => {
   const onSwipe = vi.fn()
-  function Card({disabled}: {disabled: boolean}) { const {offset, ready, ...events} = useWordSwipe(onSwipe, disabled); return <article {...events} data-testid="card" data-ready={ready}>word {offset}</article> }
+  function Card({disabled}: {disabled: boolean}) { const {offset, ready, dragging, ...events} = useWordSwipe(onSwipe, disabled); return <article {...events} data-testid="card" data-ready={ready} data-dragging={dragging}>word {offset}</article> }
   const {rerender} = render(<Card disabled={false} />)
   const card = screen.getByTestId('card')
   card.setPointerCapture = vi.fn()
@@ -357,7 +357,7 @@ it('does not resume an old gesture after a saving lock is released', () => {
 
 it.each([0, 2])('stops a mouse drag when its primary button is no longer pressed (buttons=%s)', buttons => {
   const onSwipe = vi.fn()
-  function Card() { const {offset, ready, ...events} = useWordSwipe(onSwipe, false); return <article {...events} data-testid="card" data-ready={ready}>word {offset}</article> }
+  function Card() { const {offset, ready, dragging, ...events} = useWordSwipe(onSwipe, false); return <article {...events} data-testid="card" data-ready={ready} data-dragging={dragging}>word {offset}</article> }
   render(<Card />)
   const card = screen.getByTestId('card')
   card.setPointerCapture = vi.fn()
@@ -373,7 +373,7 @@ it.each([0, 2])('stops a mouse drag when its primary button is no longer pressed
 
 it('ignores a swipe started while saving without accidentally opening the word', () => {
   const onSwipe = vi.fn(), click = vi.fn()
-  function Card({disabled}: {disabled: boolean}) { const {offset, ready, ...events} = useWordSwipe(onSwipe, disabled); return <article {...events} data-testid="card" data-ready={ready}><a onClick={click}>word {offset}</a></article> }
+  function Card({disabled}: {disabled: boolean}) { const {offset, ready, dragging, ...events} = useWordSwipe(onSwipe, disabled); return <article {...events} data-testid="card" data-ready={ready} data-dragging={dragging}><a onClick={click}>word {offset}</a></article> }
   const {rerender} = render(<Card disabled />)
   const card = screen.getByTestId('card')
   card.setPointerCapture = vi.fn()
@@ -394,7 +394,7 @@ it('ignores a swipe started while saving without accidentally opening the word',
 
 it.each([[100, 195, 4], [195, 100, 5]])('handles a fast flick with no intermediate move event (%s to %s)', (x, endX, level) => {
   const onSwipe = vi.fn(), click = vi.fn()
-  function Card() { const {offset, ready, ...events} = useWordSwipe(onSwipe, false); return <article {...events} data-testid="card" data-ready={ready}><a onClick={click}>word {offset}</a></article> }
+  function Card() { const {offset, ready, dragging, ...events} = useWordSwipe(onSwipe, false); return <article {...events} data-testid="card" data-ready={ready} data-dragging={dragging}><a onClick={click}>word {offset}</a></article> }
   render(<Card />)
   const card = screen.getByTestId('card')
   touch(card, 'pointerdown', x, 100)
@@ -406,7 +406,7 @@ it.each([[100, 195, 4], [195, 100, 5]])('handles a fast flick with no intermedia
 
 it.each([false, true])('does not open word details after a short fast drag (disabled=%s)', disabled => {
   const onSwipe = vi.fn(), click = vi.fn()
-  function Card() { const {offset, ready, ...events} = useWordSwipe(onSwipe, disabled); return <article {...events} data-testid="card" data-ready={ready}><a onClick={click}>word {offset}</a></article> }
+  function Card() { const {offset, ready, dragging, ...events} = useWordSwipe(onSwipe, disabled); return <article {...events} data-testid="card" data-ready={ready} data-dragging={dragging}><a onClick={click}>word {offset}</a></article> }
   render(<Card />)
   const card = screen.getByTestId('card')
   touch(card, 'pointerdown', 100, 100)
@@ -418,7 +418,7 @@ it.each([false, true])('does not open word details after a short fast drag (disa
 
 it('uses the final direction after dragging across the starting point and commits once', () => {
   const onSwipe = vi.fn()
-  function Card() { const {offset, ready, ...events} = useWordSwipe(onSwipe, false); return <article {...events} data-testid="card" data-ready={ready}>word {offset}</article> }
+  function Card() { const {offset, ready, dragging, ...events} = useWordSwipe(onSwipe, false); return <article {...events} data-testid="card" data-ready={ready} data-dragging={dragging}>word {offset}</article> }
   render(<Card />)
   const card = screen.getByTestId('card')
   card.setPointerCapture = vi.fn()
@@ -435,8 +435,8 @@ it('uses the final direction after dragging across the starting point and commit
 it('does not swallow a heart tap whose pointerdown stops bubbling after a swipe', () => {
   const onSwipe = vi.fn(), favorite = vi.fn()
   function Card() {
-    const {offset, ready, ...events} = useWordSwipe(onSwipe, false)
-    return <article {...events} data-testid="card" data-ready={ready}>{offset}
+    const {offset, ready, dragging, ...events} = useWordSwipe(onSwipe, false)
+    return <article {...events} data-testid="card" data-ready={ready} data-dragging={dragging}>{offset}
       <button onPointerDown={e => e.stopPropagation()} onClick={favorite}>Heart</button>
     </article>
   }
@@ -453,11 +453,11 @@ it('does not swallow a heart tap whose pointerdown stops bubbling after a swipe'
   expect(favorite).toHaveBeenCalledOnce()
 })
 
-it.each([4, 5])('rates a deliberate drag from the card action area without clicking its button (level=%s)', level => {
+it.each([4, 5])('leaves drags from the card action controls alone (level=%s)', level => {
   const onSwipe = vi.fn(), favorite = vi.fn()
   function Card() {
-    const {offset, ready, ...events} = useWordSwipe(onSwipe, false)
-    return <article {...events} data-testid="card" data-ready={ready}>{offset}
+    const {offset, ready, dragging, ...events} = useWordSwipe(onSwipe, false)
+    return <article {...events} data-testid="card" data-ready={ready} data-dragging={dragging}>{offset}
       <div data-word-swipe-actions><button onPointerDown={e => e.stopPropagation()} onClick={favorite}>Heart</button></div>
     </article>
   }
@@ -469,10 +469,54 @@ it.each([4, 5])('rates a deliberate drag from the card action area without click
   touch(button, 'pointermove', end, 102)
   touch(card, 'pointerup', end, 102)
   fireEvent.click(button, {detail: 1})
-  expect(onSwipe).toHaveBeenCalledExactlyOnceWith(level)
-  expect(favorite).not.toHaveBeenCalled()
+  expect(onSwipe).not.toHaveBeenCalled()
+  expect(favorite).toHaveBeenCalledOnce()
   touch(button, 'pointerdown', 200, 100)
   touch(button, 'pointerup', 200, 100)
   fireEvent.click(button, {detail: 1})
-  expect(favorite).toHaveBeenCalledOnce()
+  expect(favorite).toHaveBeenCalledTimes(2)
+})
+
+it.each([44, -44])('tracks an uncapped sliding drag and commits once at %spx', async distance => {
+  const save = vi.fn(), click = vi.fn()
+  function Card() {
+    const {offset, ready, dragging, ...events} = useWordSwipe(save, false, {slide: true})
+    return <article {...events} data-testid="card" data-ready={ready} data-dragging={dragging}>
+      <a onClick={click}>word {offset}</a>
+    </article>
+  }
+  render(<Card />)
+  const card = screen.getByTestId('card')
+  card.setPointerCapture = vi.fn()
+  touch(card, 'pointerdown', 300, 100)
+  touch(card, 'pointermove', 300 + Math.sign(distance) * 160, 100)
+  await screen.findByText(`word ${Math.sign(distance) * 160}`)
+  expect(card.dataset.dragging).toBe('true')
+  touch(card, 'pointerup', 300 + distance, 100)
+  touch(card, 'pointerup', 300 + distance, 100)
+  fireEvent.click(screen.getByText('word 0'), {detail: 1})
+  expect(save).toHaveBeenCalledExactlyOnceWith(distance > 0 ? 4 : 5)
+  expect(click).not.toHaveBeenCalled()
+  expect(card.dataset.dragging).toBe('false')
+})
+
+it.each([43, -43])('returns a short sliding drag (%spx) without saving or opening', async distance => {
+  const save = vi.fn(), click = vi.fn()
+  function Card() {
+    const {offset, ready, dragging, ...events} = useWordSwipe(save, false, {slide: true})
+    return <article {...events} data-testid="card" data-ready={ready} data-dragging={dragging}>
+      <a onClick={click}>word {offset}</a>
+    </article>
+  }
+  render(<Card />)
+  const card = screen.getByTestId('card')
+  card.setPointerCapture = vi.fn()
+  touch(card, 'pointerdown', 300, 100)
+  touch(card, 'pointermove', 300 + distance, 100)
+  await screen.findByText(`word ${distance}`)
+  touch(card, 'pointerup', 300 + distance, 100)
+  fireEvent.click(screen.getByText('word 0'), {detail: 1})
+  expect(save).not.toHaveBeenCalled()
+  expect(click).not.toHaveBeenCalled()
+  expect(card.dataset.dragging).toBe('false')
 })

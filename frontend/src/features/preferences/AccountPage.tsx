@@ -15,6 +15,7 @@ import { AccountOffline } from './AccountOffline'
 import {AccountSidebar} from './AccountSidebar'
 import {AccountWordMix} from './AccountWordMix'
 import {AccountSecurity} from './AccountSecurity'
+import {useVocabularySwipeStyle, type VocabularySwipeStyle} from './useVocabularySwipeStyle'
 import type {AppLayoutOutletContext} from '@/app/layout/AppLayout'
 import {
   DEFAULT_PREFERENCES,
@@ -76,6 +77,7 @@ function Switch({
 }
 
 export function AccountPage() {
+  const [swipeStyle, setSwipeStyle] = useVocabularySwipeStyle()
   const { section } = useParams()
   const navigate = useNavigate()
   const location = useLocation()
@@ -267,6 +269,14 @@ export function AccountPage() {
                 help="Right: Strong · Left: Parked"
                 values={values}
               />
+              <label className="account-row">
+                <span>Swipe style<small>Vocabulary cards · saved on this device</small></span>
+                <select aria-label="Swipe style" value={swipeStyle} disabled={!values.swipes}
+                  onChange={event => setSwipeStyle(event.target.value as VocabularySwipeStyle)}>
+                  <option value="classic">Classic</option>
+                  <option value="slide">Slide to reveal</option>
+                </select>
+              </label>
               <Switch
                 name="pronunciation"
                 label="Pronunciation hints"
@@ -351,7 +361,8 @@ export function AccountPage() {
             {section === 'study' && (
               <button
                 className="account-text-button"
-                onClick={() =>
+                onClick={() => {
+                  setSwipeStyle('classic')
                   updatePreferences({
                     page_size: DEFAULT_PREFERENCES.page_size,
                     sort: DEFAULT_PREFERENCES.sort,
@@ -360,7 +371,7 @@ export function AccountPage() {
                     translations: true,
                     badges: true,
                   })
-                }
+                }}
               >
                 Restore study defaults
               </button>

@@ -552,6 +552,46 @@
   display: none;
 }
 
+/* Vocabulary-only sliding feedback; Daily Word Mix keeps its own presentation. */
+.word-swipe-shell {
+  position: relative;
+  isolation: isolate;
+  border-radius: var(--radius-sm);
+  overflow: clip;
+}
+.word-swipe-shell + .word-swipe-shell { margin-top: 6px; }
+.word-swipe-cue {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  padding: 0 14px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--on-status);
+  opacity: var(--swipe-progress, 0);
+  pointer-events: none;
+}
+.word-swipe-cue-strong { background: var(--success); }
+.word-swipe-cue-parked { background: var(--danger); justify-content: flex-end; }
+:root .word-swipe-shell > .word-card-slide {
+  transform: translateX(var(--swipe-x, 0px));
+  transition: transform 180ms ease-out;
+}
+:root .word-swipe-shell > .word-card.word-card-slide.swipe-dragging {
+  background: var(--surface);
+  border-color: var(--border);
+  transition: none;
+  will-change: transform;
+}
+.vocabulary-dragging .word-card-speak { visibility: hidden; }
+@media (max-width: 480px) {
+  .word-swipe-shell + .word-swipe-shell { margin-top: 4px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root .word-swipe-shell > .word-card-slide { transition: none; }
+}
+
 .word-card {
   touch-action: pan-y pinch-zoom;
   background: var(--surface);

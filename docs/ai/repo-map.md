@@ -73,6 +73,7 @@ Active frontend feature areas:
 - `frontend/src/features/topics/`
 - `frontend/src/features/languages/` — language context, flags and translation display mapping.
 - `frontend/src/features/preferences/` — My Lexora sections, synced defaults, appearance and library tools.
+  - Study preferences also owns the device-local vocabulary swipe style (Classic by default or Slide to reveal); it does not change Daily Word Mix gestures or ratings.
 - `frontend/src/features/words/`
 - `frontend/src/features/smart-review/`
 - `frontend/src/features/trash/`

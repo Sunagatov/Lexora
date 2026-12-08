@@ -267,3 +267,33 @@ it('does not save again when swiping to the current knowledge level', async () =
   await act(async () => { swipeCard(document.querySelector('article')!) })
   expect(onUpdate).not.toHaveBeenCalled()
 })
+
+it.each([false, true])('uses the selected sliding feedback only on regular cards (review=%s)', async reviewMode => {
+  localStorage.setItem('lexora-vocabulary-swipe-style', 'slide')
+  const onUpdate = vi.fn()
+  const router = createMemoryRouter([{path: '/', element: <WordCardList words={[makeWord(1, 'hola')]} pendingWordId={null} onUpdate={onUpdate} reviewMode={reviewMode} />}])
+  const {container} = render(<QueryClientProvider client={new QueryClient()}><RouterProvider router={router} /></QueryClientProvider>)
+  const card = container.querySelector('article')!
+  expect(!!container.querySelector('.word-swipe-shell')).toBe(!reviewMode)
+  const speaker = screen.getByRole('button', {name: 'Pronounce hola'})
+  const originalParent = speaker.parentElement
+  card.setPointerCapture = vi.fn()
+  for (const end of [180, 40]) {
+    for (const [type, x] of [['pointerdown', 100], ['pointermove', end]] as const) {
+      const event = new Event(type, {bubbles: true})
+      Object.assign(event, {pointerType: 'touch', pointerId: 1, isPrimary: true, clientX: x, clientY: 100})
+      fireEvent(card, event)
+    }
+    await waitFor(() => expect(card.style.getPropertyValue('--swipe-x')).toBe(`${end - 100}px`))
+    expect(card.classList.contains('vocabulary-dragging')).toBe(!reviewMode)
+    if (!reviewMode) {
+      expect(container.querySelector('.word-swipe-cue')?.textContent).toBe(end > 100 ? '→ Strong' : '← Parked')
+    }
+    const cancel = new Event('pointercancel', {bubbles: true})
+    Object.assign(cancel, {pointerType: 'touch', pointerId: 1})
+    fireEvent(card, cancel)
+    expect(card.classList.contains('vocabulary-dragging')).toBe(false)
+    expect(speaker.parentElement).toBe(originalParent)
+  }
+  expect(onUpdate).not.toHaveBeenCalled()
+})

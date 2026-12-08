@@ -26,5 +26,5 @@ export function useDragPreview() {
     setDrag(resting)
   }, [cancelFrame])
 
-  return {drag, moveDrag, clearDrag}
+  return {drag, dragging: drag !== resting, moveDrag, clearDrag}
 }

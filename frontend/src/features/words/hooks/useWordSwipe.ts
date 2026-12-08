@@ -20,21 +20,25 @@ function scrollOwner(element: HTMLElement) {
   return null
 }
 
-export function useWordSwipe(onSwipe: (level: 4 | 5) => void, disabled: boolean) {
+export function useWordSwipe(onSwipe: (level: 4 | 5) => void, disabled: boolean,
+  {slide = false, excludeControls = true}: {slide?: boolean; excludeControls?: boolean} = {}) {
   const start = useRef<{x: number; y: number; id: number; blocked: boolean; horizontal?: boolean;
     sideways?: boolean; vertical?: boolean; scroll?: ReturnType<typeof scrollOwner>} | null>(null)
   const suppressClick = useRef(false)
-  const {drag, moveDrag, clearDrag} = useDragPreview()
+  const {drag, dragging, moveDrag, clearDrag} = useDragPreview()
+  const exclude = 'input, select, textarea, [data-no-swipe], [role="dialog"]'
+    + (excludeControls ? ', button, audio, [role="button"], [contenteditable], a[href]:not(.word-card-body-tap)' : '')
   function reset() { start.current = null; clearDrag() }
-  const touch = useCardTouchSwipe({disabled, exclude: 'input, select, textarea, [data-no-swipe], [role="dialog"]',
+  const touch = useCardTouchSwipe({disabled, exclude,
     onStart() { start.current = null; suppressClick.current = false },
     onMove: moveDrag, onReset: clearDrag,
     onCommit(x, y) { const level = swipeDirection(x, y); if (level) onSwipe(level) },
   })
   function begin(event: PointerEvent<HTMLElement>) {
+    start.current = null
     if (!event.isPrimary || (event.pointerType === 'mouse' && event.button !== 0)) return
     if (!event.currentTarget.contains(event.target as Node)
-      || (event.target as Element).closest('input, select, textarea, [data-no-swipe]')) return
+      || (event.target as Element).closest(exclude)) return
     // Leave the browser's screen-edge back gesture available.
     if (event.pointerType === 'touch' && (event.clientX < 24 || event.clientX > window.innerWidth - 24)) return
     start.current = {x: event.clientX, y: event.clientY, id: event.pointerId, blocked: disabled}
@@ -47,7 +51,8 @@ export function useWordSwipe(onSwipe: (level: 4 | 5) => void, disabled: boolean)
   }, [disabled, clearDrag])
   return {
     ref: touch.ref,
-    offset: disabled ? 0 : Math.max(-120, Math.min(120, drag.x)),
+    offset: disabled ? 0 : slide ? drag.x : Math.max(-120, Math.min(120, drag.x)),
+    dragging: !disabled && dragging,
     ready: !disabled && swipeDirection(drag.x, drag.y) !== null,
     onPointerDownCapture(event: PointerEvent<HTMLElement>) {
       if (event.pointerType === 'touch' && touch.ownsTouch()) return

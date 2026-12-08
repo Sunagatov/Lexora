@@ -1,11 +1,11 @@
-import {fireEvent, render, screen} from '@testing-library/react'
+import {fireEvent, render, screen, waitFor} from '@testing-library/react'
 import {useWordSwipe} from '@/features/words/hooks/useWordSwipe'
 import {useMixSwipe} from '@/features/smart-review/hooks/useMixSwipe'
 
 function Card({save, disabled = false, click = () => {}}: {save: (level: 4 | 5) => void; disabled?: boolean; click?: () => void}) {
-  const {offset, ready, ...events} = useWordSwipe(save, disabled)
-  return <article {...events} data-testid="card" data-offset={offset} data-ready={ready}>
-    <a onClick={click}>word</a><button onClick={click}>Favorite</button><input aria-label="excluded" />
+  const {offset, ready, dragging, ...events} = useWordSwipe(save, disabled)
+  return <article {...events} data-testid="card" data-offset={offset} data-ready={ready} data-dragging={dragging}>
+    <a onClick={click}>word</a><button onClick={click}>Favorite</button><input aria-label="excluded" /><button>Pronounce</button><button>Level</button><button>Menu</button><a href="/settings">Settings</a>
   </article>
 }
 function finger(target: Element, x: number, y: number, id = 1): Touch {
@@ -99,7 +99,7 @@ it('discards a gesture interrupted by a pending save, even if saving finishes be
 it('keeps controls tappable and mouse fallback available after a real touch', () => {
   const save = vi.fn(), click = vi.fn()
   render(<Card save={save} click={click} />)
-  const button = screen.getByRole('button'), card = screen.getByTestId('card')
+  const button = screen.getByRole('button', {name: 'Favorite'}), card = screen.getByTestId('card')
   touch(button, 'touchstart', 100); touch(button, 'touchend', 100)
   fireEvent.click(button, {detail: 1})
   expect(click).toHaveBeenCalledOnce()
@@ -129,4 +129,50 @@ it('preserves native long-example scrolling and allows horizontal review ratings
   expect(save).not.toHaveBeenCalled()
   touch(target, 'touchstart', 100); touch(target, 'touchmove', 144); touch(target, 'touchend', 144)
   expect(save).toHaveBeenCalledExactlyOnceWith(4)
+})
+
+
+it.each([['right', 180], ['left', 40]] as const)('previews and cancels a native %s drag without opening', async (_, end) => {
+  const save = vi.fn(), click = vi.fn()
+  render(<Card save={save} click={click} />)
+  const card = screen.getByTestId('card'), link = screen.getByText('word')
+  touch(link, 'touchstart', 100)
+  touch(link, 'touchmove', end)
+  await waitFor(() => expect(card.dataset.dragging).toBe('true'))
+  expect(card.dataset.offset).toBe(String(end - 100))
+  touch(link, 'touchcancel', end)
+  touch(link, 'touchend', end)
+  pointer(card, 'pointerup', end)
+  fireEvent.click(link, {detail: 1})
+  expect(save).not.toHaveBeenCalled()
+  expect(click).not.toHaveBeenCalled()
+  expect(card.dataset.dragging).toBe('false')
+  expect(card.dataset.offset).toBe('0')
+})
+
+it.each(['Favorite', 'Pronounce', 'Level', 'Menu', 'Settings'])('leaves native drags and subsequent taps on %s alone', label => {
+  const save = vi.fn()
+  render(<Card save={save} />)
+  const control = screen.getByText(label)
+  for (const end of [180, 40]) {
+    pointer(control, 'pointerdown', 100)
+    touch(control, 'touchstart', 100)
+    expect(touch(control, 'touchmove', end).defaultPrevented).toBe(false)
+    touch(control, 'touchend', end)
+    pointer(control, 'pointerup', end)
+    expect(screen.getByTestId('card').dataset.dragging).toBe('false')
+  }
+  expect(save).not.toHaveBeenCalled()
+  touch(control, 'touchstart', 100); touch(control, 'touchend', 100)
+  expect(fireEvent.click(control, {detail: 1})).toBe(true)
+})
+
+it.each([143, 57])('does not save or open after a native short drag ending at %s', end => {
+  const save = vi.fn(), click = vi.fn()
+  render(<Card save={save} click={click} />)
+  const link = screen.getByText('word')
+  touch(link, 'touchstart', 100); touch(link, 'touchmove', end); touch(link, 'touchend', end)
+  fireEvent.click(link, {detail: 1})
+  expect(save).not.toHaveBeenCalled()
+  expect(click).not.toHaveBeenCalled()
 })

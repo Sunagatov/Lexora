@@ -154,9 +154,8 @@ operations. Older JSON backups are still readable.
 Saving first copies the current Daily Word Mix, including its progress.
 The protected `GET /api/stats/learning/offline-practice` also supplies the catalog
 identity, recall attempts across learning and translation languages, and recent
-Mix review dates. The device uses local vocabulary, recall history and queued
-answers for Due Recall while a library is saved. A locally created word can be
-practised immediately, and its answers upload after its server ID is assigned. In saved
+Mix review dates. Recall history and queued answers remain available for sync;
+answers for locally created words upload after their server IDs are assigned. In saved
 mode, New set generates a stable device-local random set of up to 200 active,
 non-Parked words; its completion state stays on that device. Word ratings
 still sync to the server with their original recorded time. Mix rating history
@@ -220,6 +219,7 @@ after successful online verification and ends when a session rejection is observ
 - `GET /api/stats/learning/recall/due` returns up to ten active, translated, non-Parked cards.
   It prioritizes due attempts before new Weak or unrated cards. Successive correct answers
   schedule 1, 3, 7, 14 and 30 day gaps. A missed answer resets the gap to one day.
+  The API is retained, but the main study UI no longer offers the Due Recall shortcut.
 
 ## Auth
 

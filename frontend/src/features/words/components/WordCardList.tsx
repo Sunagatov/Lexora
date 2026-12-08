@@ -13,6 +13,7 @@ import {SWIPE_THRESHOLD, useWordSwipe} from '@/features/words/hooks/useWordSwipe
 import {FavoriteButton} from './FavoriteButton'
 import {usePreferences} from '@/features/preferences/api'
 import {WordActionsMenu} from './WordActionsMenu'
+import {useVocabularySwipeStyle} from '@/features/preferences/useVocabularySwipeStyle'
 
 type UpdateLevel = (wordId: number, level: WordKnowledgeLevel) => void | Promise<boolean | void>
 
@@ -26,20 +27,23 @@ type Props = {
   reviewMode?: boolean
 }
 
-function WordCard({word, wordList, pendingWordId, fromTopicSlug, onUpdate, onSwipe}: {
+function WordCard({word, wordList, pendingWordId, fromTopicSlug, onUpdate, onSwipe, reviewMode}: {
   word: Word
   wordList?: WordListContext
   pendingWordId: number | null
   fromTopicSlug?: string
   onUpdate: UpdateLevel
   onSwipe: (word: Word, level: 4 | 5) => void
+  reviewMode: boolean
 }) {
   const [openLevel, setOpenLevel] = useState(false)
   const preferences = usePreferences()
   const [levelAnchor, setLevelAnchor] = useState<HTMLElement | null>(null)
   const [isSpeaking, setIsSpeaking] = useState(false)
   const navigation = useWordListNavigation(fromTopicSlug, wordList)
-  const {offset, ready, ...swipe} = useWordSwipe(level => onSwipe(word, level), !preferences.swipes || pendingWordId === word.id || openLevel)
+  const [swipeStyle] = useVocabularySwipeStyle()
+  const slide = !reviewMode && swipeStyle === 'slide'
+  const {offset, ready, dragging, ...swipe} = useWordSwipe(level => onSwipe(word, level), !preferences.swipes || pendingWordId === word.id || openLevel, {slide, excludeControls: !reviewMode})
 
   function speak(e: React.MouseEvent) {
     e.preventDefault()
@@ -60,10 +64,10 @@ function WordCard({word, wordList, pendingWordId, fromTopicSlug, onUpdate, onSwi
   const cefr = chips.find(chip => chip.type === 'cefr')
   const pos = chips.find(chip => chip.type === 'pos')
 
-  return (
+  const card = (
     <article {...swipe}
       style={{'--swipe-x': `${offset}px`, '--swipe-angle': `${offset / 30}deg`} as CSSProperties}
-      className={`word-card ${lc}${openLevel ? ' word-card-dropdown-open' : ''}${offset ? ` swipe-dragging ${offset > 0 ? 'swipe-strong' : 'swipe-parked'}` : ''}`}>
+      className={`word-card ${lc}${!reviewMode && dragging ? ' vocabulary-dragging' : ''}${slide ? ' word-card-slide' : ''}${openLevel ? ' word-card-dropdown-open' : ''}${(slide ? dragging : offset) ? ` swipe-dragging ${offset >= 0 ? 'swipe-strong' : 'swipe-parked'}` : ''}`}>
       <div className="word-card-actions" data-word-swipe-actions>
         <button type="button"
           className={`word-card-speak${isSpeaking ? ' is-speaking' : ''}`}
@@ -76,7 +80,7 @@ function WordCard({word, wordList, pendingWordId, fromTopicSlug, onUpdate, onSwi
         </button>
         <FavoriteButton word={word} />
       </div>
-      {offset !== 0 && <span className="swipe-feedback" style={{opacity: Math.min(Math.abs(offset) / SWIPE_THRESHOLD, .95)}} aria-hidden="true">{offset > 0 ? 'Strong →' : '← Parked'}{ready ? ' · Release' : ' · Keep swiping'}</span>}
+      {!slide && offset !== 0 && <span className="swipe-feedback" style={{opacity: Math.min(Math.abs(offset) / SWIPE_THRESHOLD, .95)}} aria-hidden="true">{offset > 0 ? 'Strong →' : '← Parked'}{ready ? ' · Release' : ' · Keep swiping'}</span>}
       <Link className="word-card-body-tap" draggable={false} to={routes.word(word.id)} state={navigation.state} onClick={event => navigation.openWord(event, word.id)}>
         <span className="word-card-title-line">
           <span className="word-term"><bdi lang={word.language} dir={word.language === 'ar' ? 'rtl' : 'ltr'}>{word.term}</bdi></span>
@@ -122,6 +126,14 @@ function WordCard({word, wordList, pendingWordId, fromTopicSlug, onUpdate, onSwi
       </div>
     </article>
   )
+  if (!slide) return card
+  return <div className={`word-swipe-shell${openLevel ? ' word-card-dropdown-open' : ''}`}
+    style={{'--swipe-progress': Math.min(Math.abs(offset) / SWIPE_THRESHOLD, 1)} as CSSProperties}>
+    <div className={`word-swipe-cue ${offset < 0 ? 'word-swipe-cue-parked' : 'word-swipe-cue-strong'}`} aria-hidden="true">
+      {offset < 0 ? '← Parked' : '→ Strong'}
+    </div>
+    {card}
+  </div>
 }
 
 export function WordCardList({words, wordList, pendingWordId, pendingWordIds, fromTopicSlug, onUpdate, reviewMode = false}: Props) {
@@ -141,6 +153,7 @@ export function WordCardList({words, wordList, pendingWordId, pendingWordIds, fr
           fromTopicSlug={fromTopicSlug}
           onUpdate={onUpdate}
           onSwipe={swipe}
+          reviewMode={reviewMode}
         />
       ))}
     </div>
