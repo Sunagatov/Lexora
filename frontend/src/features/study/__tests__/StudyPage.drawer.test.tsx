@@ -113,7 +113,7 @@ function Shell() {
 describe('StudyPage drawer lifecycle', () => {
   it.each([
     {name: 'floating button on iPhone', isIOSApp: true},
-    {name: 'header on mobile web', isIOSApp: false},
+    {name: 'floating button on mobile web', isIOSApp: false},
   ])('opens Add word from the $name', ({isIOSApp}) => {
     platform.isIOSApp = isIOSApp
     const queryClient = new QueryClient()
@@ -130,8 +130,8 @@ describe('StudyPage drawer lifecycle', () => {
     )
 
     const addWord = screen.getByRole('button', {name: 'Add word'})
-    expect(Boolean(addWord.closest('header'))).toBe(!isIOSApp)
-    expect(addWord.classList.contains('fab')).toBe(isIOSApp)
+    expect(addWord.closest('header')).toBeNull()
+    expect(addWord.classList.contains('fab')).toBe(true)
     fireEvent.click(addWord)
     expect(screen.getByTestId('quick-add')).toBeTruthy()
   })
