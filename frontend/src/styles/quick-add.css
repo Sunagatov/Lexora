@@ -567,15 +567,11 @@
   }
 
   .quick-add-footer {
-    padding: 12px 16px calc(14px + env(safe-area-inset-bottom));
+    /* Reserve keyboard-toolbar space without moving controls when focus changes. */
+    padding: 12px 16px calc(28px + env(safe-area-inset-bottom, 0px));
     background: linear-gradient(180deg, rgba(255, 255, 255, 0.82) 0%, var(--surface) 36%);
     backdrop-filter: blur(10px);
     -webkit-backdrop-filter: blur(10px);
-  }
-
-  /* iOS can show the keyboard toolbar without shrinking the visual viewport. */
-  .quick-add-sheet:has(input:focus) .quick-add-footer {
-    padding-bottom: calc(28px + env(safe-area-inset-bottom, 0px));
   }
 
   :root[color-scheme="dark"] .quick-add-footer {

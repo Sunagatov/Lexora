@@ -58,6 +58,13 @@ action beside its breadcrumb heading. Session completion is still tracked.
 The logo opens `/` with cleared filters; `/words` retains bulk
 editing. Word changes invalidate both the paginated lists and library summary.
 
+Quick Add opens from the purple circular floating Add word button on vocabulary,
+Favorites, bulk-word and topic lists in mobile browsers, desktop and the iOS app.
+The mobile circle sits beside pagination with the existing safe-area spacing;
+the topic drawer and expanded mobile search keep it hidden while open.
+Quick Add keeps its mobile keyboard-toolbar spacing stable when focus changes,
+so its Close and footer controls do not move during a tap.
+
 Opening a word stores the source list URL and scroll position in router state.
 The word's Back action restores that exact list, including search, filters,
 sort, page, and page size. Editing/saving and previous/next word navigation keep
