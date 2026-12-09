@@ -10,6 +10,10 @@ FastAPI backend for Lexora.
 - Alembic
 - PostgreSQL
 - Pydantic Settings
+
+PostgreSQL username and password settings are encoded as URL components when
+building the connection URL. Reserved characters in a credential, including
+`@`, `/`, `:` and `%`, remain part of that credential.
 - pytest
 - ruff
 
