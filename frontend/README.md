@@ -159,6 +159,9 @@ add above the safe area. The alternate library page keeps the same scroll owner
 with its controls sticky and pagination fixed at the bottom on narrow screens.
 
 Cards use one flat surface with 9 px row padding and dividers in both themes.
+There is no spacer strip below the collection controls. Strong (level 4) cards
+have a green surface in both collapsed and expanded states, following the same
+cached level as their dot/dropdown. Turning off word colours keeps rows neutral.
 The collapsed row contains a wrapping bold term, existing pronunciation, one
 Russian meaning (or the existing translation fallback), speaker and an accessible
 informational level dot. One keyboard-accessible disclosure opens the stored

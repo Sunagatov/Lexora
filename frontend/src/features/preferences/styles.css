@@ -495,6 +495,7 @@
   display: none;
 }
 .app-shell[data-neutral-knowledge] .word-card,
+.app-shell[data-neutral-knowledge] .dictionary-word-row,
 .app-shell[data-neutral-knowledge] .word-row > td {
   background: var(--surface) !important;
   border-left-color: var(--border) !important;

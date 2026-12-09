@@ -257,6 +257,11 @@
     flex-shrink: 0;
   }
 
+  .word-collection-layout > .sticky-controls {
+    padding-bottom: 0;
+    border-bottom: 0;
+  }
+
   .card.topic-header-card {
     flex-direction: column;
     align-items: stretch;
@@ -472,7 +477,7 @@
     padding: 4px 8px calc(var(--mobile-pagination-height) + var(--mobile-fab-size) + 24px);
   }
   .all-words-page > .breadcrumb { display: none; }
-  .all-words-page > .toolbar-card { position: sticky; top: 0; z-index: 10; margin-bottom: 10px; }
+  .all-words-page > .toolbar-card { position: sticky; top: 0; z-index: 10; margin-bottom: 0; }
   .pagination-bar.pagination-bar-standalone {
     position: fixed;
     bottom: 0;

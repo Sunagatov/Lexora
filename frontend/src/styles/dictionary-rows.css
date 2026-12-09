@@ -8,6 +8,8 @@
   touch-action: pan-y pinch-zoom;
 }
 .dictionary-word-row.is-expanded { background: var(--accent-light); }
+.dictionary-word-row.level-4 { background: #ecfdf5; }
+:root[color-scheme="dark"] .dictionary-word-row.level-4 { background: #12382f; }
 .dictionary-row-summary { display: flex; align-items: center; gap: 6px; padding: 9px 10px; }
 .dictionary-row-disclosure {
   flex: 1; min-width: 0; padding: 0; margin: 0; border: 0; border-radius: 4px;

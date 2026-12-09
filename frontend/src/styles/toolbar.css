@@ -564,6 +564,7 @@
     border: 1px solid var(--border);
     border-radius: 12px;
     background: var(--surface);
+    margin-bottom: 0;
   }
   .toolbar-card .toolbar-list-heading h1 { font-size: 0.9rem; }
   .toolbar-list-heading .breadcrumb { font-size: 0.85rem; }
