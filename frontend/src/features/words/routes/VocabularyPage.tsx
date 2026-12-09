@@ -83,6 +83,7 @@ export function VocabularyPage({favoritesOnly = false}: {favoritesOnly?: boolean
           </div>}
           <div className={`word-collection-split${panelWordId !== null && !isMobile ? ' has-panel' : ''}`}>
             <WordCollectionView
+              dictionaryRows={!favoritesOnly}
               collectionTitle={favoritesOnly ? 'Favorites' : 'All words'}
               headingSlot={collectionHeadingSlot}
               wordSearch={s.wordSearch} setWordSearch={s.setWordSearch}

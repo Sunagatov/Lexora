@@ -1,7 +1,7 @@
 import {languageProfile} from '@/features/languages/api'
 import {useEffect, useMemo, useRef, useState} from 'react'
 import {useQuery, useQueryClient} from '@tanstack/react-query'
-import {Link, useLocation, useNavigate} from 'react-router-dom'
+import {Link, useNavigate} from 'react-router-dom'
 import type {WordKnowledgeLevel} from '@/features/words/types/wordTypes'
 import type {Topic} from '@/features/topics/types/topicTypes'
 import {batchUpdateWords} from '@/features/words/api/wordsApi'
@@ -23,10 +23,10 @@ import {queryKeys} from '@/app/queryKeys'
 import {redirectIfUnauthorized} from '@/features/auth/lib/redirectIfUnauthorized'
 import {invalidateWordDependencies, patchWordLevel} from '@/features/words/model/wordCache'
 import {useWordListNavigation, useWordListScrollRestore} from '@/features/words/hooks/useWordListNavigation'
+import {useWordListDisclosure} from '@/features/words/hooks/useWordListDisclosure'
 
 export function AllWordsPage() {
   const navigate = useNavigate()
-  const location = useLocation()
   const queryClient = useQueryClient()
   const s = useVocabulary()
   const update = useWordUpdate(() => {}, 'manual')
@@ -56,22 +56,7 @@ export function AllWordsPage() {
   const navigation = useWordListNavigation(undefined, wordList)
   const totalPages = s.totalPages
   const loading = wordsQuery.isLoading || wordsQuery.isPlaceholderData
-  const expandedWordId = (location.state as {wordListExpandedId?: number | null} | null)?.wordListExpandedId ?? null
-  function toggleExpanded(wordId: number) {
-    navigate({pathname: location.pathname, search: location.search}, {
-      replace: true, preventScrollReset: true,
-      state: {...location.state, wordListExpandedId: expandedWordId === wordId ? null : wordId,
-        wordListScrollTop: undefined},
-    })
-  }
-  useEffect(() => {
-    if (!loading && wordsQuery.isSuccess && expandedWordId !== null && !words.some(word => word.id === expandedWordId)) {
-      navigate({pathname: location.pathname, search: location.search}, {
-        replace: true, preventScrollReset: true,
-        state: {...location.state, wordListExpandedId: null, wordListScrollTop: undefined},
-      })
-    }
-  }, [loading, wordsQuery.isSuccess, words, expandedWordId, location, navigate])
+  const {expandedWordId, toggleExpanded} = useWordListDisclosure(words, loading, wordsQuery.isSuccess)
   useWordListScrollRestore(loading)
   const loadError = wordsQuery.isError ? 'Failed to load words. Please try again.'
     : topicsQuery.isError ? 'Failed to load topics. Please try again.'

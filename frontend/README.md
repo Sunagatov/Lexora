@@ -141,8 +141,10 @@ configuration belong to Vault.
 
 ## All Words dictionary rows
 
-At widths up to 860 px, All Words uses a single flat surface with 9 px row
-padding and dividers. Each collapsed row has a bold wrapping term, pronunciation,
+Both All Words entry points — the home screen at `/` (`VocabularyPage`) and
+`/words` (`AllWordsPage`) — use the shared dictionary renderer and disclosure
+state. At widths up to 860 px, they show one flat surface with 9 px row padding
+and dividers. Each collapsed row has a bold wrapping term, pronunciation,
 one Russian meaning (or its existing translation when Russian is unavailable),
 a speaker and a noninteractive, screen-reader-labelled knowledge dot. Other
 collections, Daily Word Mix and the desktop table retain their existing layouts.

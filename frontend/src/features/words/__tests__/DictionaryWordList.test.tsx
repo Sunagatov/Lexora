@@ -1,16 +1,20 @@
 import {act, fireEvent, render, screen, waitFor, within} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import {createMemoryRouter, RouterProvider} from 'react-router-dom'
+import {router as productionRouter} from '@/app/router'
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
-import {AllWordsPage} from '@/features/words/routes/AllWordsPage'
-import {WordPage} from '@/features/words/routes/WordPage'
 import * as wordsApi from '@/features/words/api/wordsApi'
-import {fetchTopics} from '@/features/topics/api/topicsApi'
+import {fetchTopics, fetchTopicSidebarStats} from '@/features/topics/api/topicsApi'
+import {DEFAULT_WORD_PROGRESS_SOURCE} from '@/features/words/model/wordDomain'
 import type {Word} from '@/features/words/types/wordTypes'
 import {queryKeys} from '@/app/queryKeys'
 
 vi.mock('@/features/words/api/wordsApi')
 vi.mock('@/features/topics/api/topicsApi')
+vi.mock('@/app/layout/AppLayout', async () => {
+  const {Outlet} = await import('react-router-dom')
+  return {AppLayout: () => <Outlet context={{drawerOpen: false, setDrawerOpen: () => {}}} />}
+})
 
 const alpha: Word = {
   id: 11, term: 'alpha', language: 'en', topic_ids: [], definition: 'The first letter.',
@@ -29,11 +33,16 @@ const disclosure = (term: string) => screen.getByRole('button', {name: new RegEx
 const row = (term: string) => disclosure(term).closest('article')!
 function rating(term: string, label: string) { return screen.getByRole('button', {name: `Knowledge level for ${term}: ${label}`}) }
 
+describe.each([
+  {entry: '/', scroller: '.word-collection-scroll', progressSource: DEFAULT_WORD_PROGRESS_SOURCE},
+  {entry: '/words', scroller: '.all-words-page', progressSource: 'manual'},
+])('production All Words route $entry', ({entry, scroller, progressSource}) => {
 beforeEach(() => {
   vi.resetAllMocks()
   const media = window.matchMedia('(max-width: 860px)')
   vi.spyOn(window, 'matchMedia').mockImplementation(query => ({...media, media: query, matches: query.includes('860px')}))
   vi.mocked(fetchTopics).mockResolvedValue([])
+  vi.mocked(fetchTopicSidebarStats).mockResolvedValue({total_words: 200, topic_counts: {}, topic_progress: {}})
   vi.mocked(wordsApi.fetchWordList).mockResolvedValue(response([alpha, beta]))
   vi.mocked(wordsApi.fetchWordKnowledgeSummary).mockResolvedValue({total: 200, scope_total: 200, level_counts: {3: 200}})
   vi.mocked(wordsApi.fetchWord).mockImplementation(async id => id === 11 ? alpha : beta)
@@ -43,9 +52,7 @@ beforeEach(() => {
 async function setup(state?: Record<string, unknown>) {
   const client = new QueryClient({defaultOptions: {queries: {retry: false}, mutations: {retry: false}}})
   client.setQueryData(queryKeys.publicConfig, {trash_retention_days: 30})
-  const router = createMemoryRouter([
-    {path: '/', element: <AllWordsPage />}, {path: '/words/:wordId', element: <WordPage />},
-  ], {initialEntries: [{pathname: '/', search: '?page=2&level=3&sort=term-asc&search=al', state}]})
+  const router = createMemoryRouter(productionRouter.routes, {initialEntries: [{pathname: entry, search: '?page=2&level=3&sort=term-asc&search=al', state}]})
   render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>)
   await waitFor(() => expect(document.querySelectorAll('.dictionary-word-row')).toHaveLength(2))
   return {client, router}
@@ -95,19 +102,19 @@ it('uses Enter and Space for one disclosure at a time and renders every stored m
 it.each(['explicit Back', 'browser Back'])('restores filters, page, scroll and the stable expanded ID via %s', async mode => {
   const {router} = await setup()
   fireEvent.click(disclosure('alpha'))
-  const list = document.querySelector('.all-words-page')!
+  const list = document.querySelector(scroller)!
   list.scrollTop = 777
   const before = router.state.location.search
   fireEvent.click(screen.getByRole('link', {name: 'Open word page'}))
   await screen.findByRole('heading', {name: 'alpha'})
-  expect(router.state.location.state.returnTo).toMatchObject({pathname: '/', search: before, scrollTop: 777, expandedWordId: 11})
+  expect(router.state.location.state.returnTo).toMatchObject({pathname: entry, search: before, scrollTop: 777, expandedWordId: 11})
   expect(router.state.location.state.wordList.ids).toEqual([11, 27])
   if (mode === 'explicit Back') fireEvent.click(screen.getByRole('button', {name: 'Back'}))
   else await act(async () => { await router.navigate(-1) })
   await screen.findByRole('button', {name: /^alpha /})
   expect(router.state.location.search).toBe(before)
   expect(disclosure('alpha').getAttribute('aria-expanded')).toBe('true')
-  const restored = document.querySelector('.all-words-page')!
+  const restored = document.querySelector(scroller)!
   expect(restored.scrollTop).toBe(777)
   restored.scrollTop = 222
   fireEvent.click(disclosure('alpha'))
@@ -138,7 +145,7 @@ it.each([true, false])('keeps the status dot and level pill consistent after a s
   await waitFor(() => expect(rating('alpha', label)).toBeTruthy())
   expect(within(row('alpha')).getByRole('img', {name: `Knowledge level: ${label}`})).toBeTruthy()
   expect(disclosure('alpha').getAttribute('aria-expanded')).toBe('true')
-  expect(wordsApi.updateWordKnowledgeLevel).toHaveBeenCalledExactlyOnceWith(11, 4, 'manual')
+  expect(wordsApi.updateWordKnowledgeLevel).toHaveBeenCalledExactlyOnceWith(11, 4, progressSource)
 })
 
 it('rates a summary swipe right=Strong and left=Parked without expanding, then accepts a real tap', async () => {
@@ -146,12 +153,12 @@ it('rates a summary swipe right=Strong and left=Parked without expanding, then a
   await setup()
   pointerDrag(disclosure('alpha'), 230)
   fireEvent.click(disclosure('alpha'), {detail: 1})
-  await waitFor(() => expect(wordsApi.updateWordKnowledgeLevel).toHaveBeenCalledWith(11, 4, 'manual'))
+  await waitFor(() => expect(wordsApi.updateWordKnowledgeLevel).toHaveBeenCalledWith(11, 4, progressSource))
   expect(disclosure('alpha').getAttribute('aria-expanded')).toBe('false')
   await waitFor(() => expect(within(row('alpha')).getByRole('img', {name: 'Knowledge level: Strong'})).toBeTruthy())
   pointerDrag(disclosure('beta'), 25)
   fireEvent.click(disclosure('beta'), {detail: 1})
-  await waitFor(() => expect(wordsApi.updateWordKnowledgeLevel).toHaveBeenCalledWith(27, 5, 'manual'))
+  await waitFor(() => expect(wordsApi.updateWordKnowledgeLevel).toHaveBeenCalledWith(27, 5, progressSource))
   expect(disclosure('beta').getAttribute('aria-expanded')).toBe('false')
   fireEvent.pointerDown(disclosure('alpha'), {pointerType: 'mouse', isPrimary: true, pointerId: 2, button: 0})
   fireEvent.click(disclosure('alpha'), {detail: 1})
@@ -197,6 +204,16 @@ it('keeps speaker, favorite, menu, picker and word link outside disclosure and s
   expect(screen.getByRole('dialog', {name: 'Knowledge level'})).toBeTruthy()
   fireEvent.click(screen.getByRole('button', {name: 'Close knowledge selector'}))
   expect(disclosure('alpha').getAttribute('aria-expanded')).toBe('true')
-  expect(router.state.location.pathname).toBe('/')
+  expect(router.state.location.pathname).toBe(entry)
   vi.unstubAllGlobals()
+})
+
+
+it('keeps Favorites on its existing cards when reached through the production router', async () => {
+  const {router} = await setup()
+  await act(async () => { await router.navigate('/favorites') })
+  await waitFor(() => expect(document.querySelectorAll('.word-card')).toHaveLength(2))
+  expect(document.querySelector('.dictionary-word-list')).toBeNull()
+})
+
 })
