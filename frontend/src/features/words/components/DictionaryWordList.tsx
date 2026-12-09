@@ -19,13 +19,15 @@ type UpdateLevel = (id: number, level: WordKnowledgeLevel) => void | Promise<boo
 type Props = {
   words: Word[]
   wordList?: WordListContext
+  fromTopicSlug?: string
+  reviewMode?: boolean
   expandedWordId: number | null
   onToggleExpanded: (id: number) => void
   pendingWordIds?: ReadonlySet<number>
   onUpdate: UpdateLevel
 }
 
-/** All Words only: other collections and Daily Word Mix retain WordCardList. */
+/** Shared compact word rows for every vocabulary collection. */
 export function DictionaryWordList({words, expandedWordId, onToggleExpanded, pendingWordIds, ...props}: Props) {
   return <div className="dictionary-word-list">
     {words.map(word => <DictionaryRow key={word.id} word={word} {...props}
@@ -34,8 +36,8 @@ export function DictionaryWordList({words, expandedWordId, onToggleExpanded, pen
   </div>
 }
 
-function DictionaryRow({word, wordList, expanded, onToggle, pending, onUpdate}: {
-  word: Word; wordList?: WordListContext; expanded: boolean; onToggle: () => void
+function DictionaryRow({word, wordList, fromTopicSlug, reviewMode = false, expanded, onToggle, pending, onUpdate}: {
+  word: Word; wordList?: WordListContext; fromTopicSlug?: string; reviewMode?: boolean; expanded: boolean; onToggle: () => void
   pending: boolean; onUpdate: UpdateLevel
 }) {
   const [levelAnchor, setLevelAnchor] = useState<HTMLElement | null>(null)
@@ -43,14 +45,14 @@ function DictionaryRow({word, wordList, expanded, onToggle, pending, onUpdate}: 
   useEffect(() => { if (!expanded) setLevelAnchor(null) }, [expanded])
   const preferences = usePreferences()
   const [swipeStyle] = useVocabularySwipeStyle()
-  const slide = swipeStyle === 'slide'
-  const navigation = useWordListNavigation(undefined, wordList)
+  const slide = !reviewMode && swipeStyle === 'slide'
+  const navigation = useWordListNavigation(fromTopicSlug, wordList)
   async function save(level: WordKnowledgeLevel) {
     try { await onUpdate(word.id, level) }
     catch { /* The existing list save handler owns errors and rollback. */ }
   }
   const {offset, ready, dragging, ...swipe} = useWordSwipe(level => {
-    if (level !== word.knowledge_level) void save(level)
+    if (reviewMode || level !== word.knowledge_level) void save(level)
   }, !preferences.swipes || pending || levelAnchor !== null, {slide})
   const lc = levelClass(word.knowledge_level)
   const levelLabel = LEVEL_LABELS[word.knowledge_level ?? 0] ?? 'Unset'
@@ -72,7 +74,7 @@ function DictionaryRow({word, wordList, expanded, onToggle, pending, onUpdate}: 
   }
 
   const row = <article {...swipe}
-    className={`dictionary-word-row ${lc}${expanded ? ' is-expanded' : ''}${slide ? ' dictionary-row-slide' : ''}${dragging ? ' vocabulary-dragging' : ''}`}
+    className={`dictionary-word-row ${lc}${expanded ? ' is-expanded' : ''}${slide ? ' dictionary-row-slide' : ''}${dragging && !reviewMode ? ' vocabulary-dragging' : ''}`}
     style={{'--swipe-x': `${offset}px`} as CSSProperties}>
     <div className="dictionary-row-summary">
       <button type="button" className="dictionary-row-disclosure" data-word-swipe-summary
@@ -81,7 +83,7 @@ function DictionaryRow({word, wordList, expanded, onToggle, pending, onUpdate}: 
           <strong><bdi lang={word.language} dir={word.language === 'ar' ? 'rtl' : 'ltr'}>{word.term}</bdi></strong>
           {' '}<EasyPronunciation word={word} />
         </span>
-        {meaning && <span className="dictionary-short-meaning" lang={russian?.length ? 'ru' : word.translation_language}>{meaning}</span>}
+        {meaning && <>{' '}<span className="dictionary-short-meaning" lang={russian?.length ? 'ru' : word.translation_language}>{meaning}</span></>}
       </button>
       <button type="button" className={`dictionary-row-speak${isSpeaking ? ' is-speaking' : ''}`}
         onClick={speak} aria-label={`Pronounce ${word.term}`}>
@@ -107,7 +109,7 @@ function DictionaryRow({word, wordList, expanded, onToggle, pending, onUpdate}: 
         </button>
         <span className="dictionary-row-secondary-actions">
           <FavoriteButton word={word} />
-          <WordActionsMenu word={word} wordList={wordList} disabled={pending} />
+          <WordActionsMenu word={word} wordList={wordList} fromTopicSlug={fromTopicSlug} disabled={pending} />
         </span>
       </div>
       {word.definition && <p className="dictionary-definition">{word.definition}</p>}

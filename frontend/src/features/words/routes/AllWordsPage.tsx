@@ -11,7 +11,7 @@ import {LEVEL_LABELS, LEVELS, levelClass} from '@/features/words/model/wordDomai
 import {LevelDropdown} from '@/features/words/components/LevelDropdown'
 import {WordSummaryContent} from '@/features/words/components/WordSummaryContent'
 import {WordCollectionToolbar} from '@/features/words/components/WordCollectionToolbar'
-import {DictionaryWordList} from '@/features/words/components/DictionaryWordList'
+import {WordCardList} from '@/features/words/components/WordCardList'
 import {WordPagination} from '@/features/words/components/WordPagination'
 import {useVocabulary} from '@/features/words/hooks/useVocabulary'
 import {useWordUpdate} from '@/features/words/hooks/useWordUpdate'
@@ -186,7 +186,7 @@ export function AllWordsPage() {
           actions={hasFilters ? [{label: 'Reset filters', onClick: resetFilters, variant: 'secondary'}] : [{label: 'Back Home', onClick: () => navigate(routes.home), variant: 'secondary'}]}
         />
       ) : (
-        isMobile ? <DictionaryWordList words={words} wordList={wordList}
+        isMobile ? <WordCardList words={words} wordList={wordList} pendingWordId={null}
           expandedWordId={expandedWordId} onToggleExpanded={toggleExpanded}
           pendingWordIds={bulkPending ? new Set(words.map(word => word.id)) : pendingWordIds} onUpdate={handleLevelChange} />
         : <div className="word-table-wrap">

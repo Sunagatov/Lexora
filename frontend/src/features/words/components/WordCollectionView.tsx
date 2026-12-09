@@ -22,7 +22,6 @@ import type {AppLayoutOutletContext} from '@/app/layout/AppLayout'
 import {WordPagination} from '@/features/words/components/WordPagination'
 import {WordTable} from '@/features/words/components/WordTable'
 import {WordCardList} from '@/features/words/components/WordCardList'
-import {DictionaryWordList} from '@/features/words/components/DictionaryWordList'
 import {useWordListDisclosure} from '@/features/words/hooks/useWordListDisclosure'
 import {useWordListScrollRestore} from '@/features/words/hooks/useWordListNavigation'
 import {useIsMobile} from '@/shared/hooks/useIsMobile'
@@ -60,7 +59,6 @@ type Props = {
   pendingWordIds?: ReadonlySet<number>
   onUpdate: (wordId: number, level: WordKnowledgeLevel) => void
   reviewMode?: boolean
-  dictionaryRows?: boolean
   fromTopicSlug?: string
   isLoading?: boolean
   emptyMessage?: string
@@ -76,14 +74,14 @@ export function WordCollectionView({
   pageStart, pageEnd, levelSummary, progressLabel, progressCount, progressReady,
   thenSortBy, setThenSortBy, topicFilter, setTopicFilter, topics, onLearningSort,
   pageWords, navigationWords, navigationQuery, navigationIds, page, totalPages, pageSize, setPageSize, setPage,
-  pendingWordId, pendingWordIds, onUpdate, fromTopicSlug, reviewMode, dictionaryRows = false,
+  pendingWordId, pendingWordIds, onUpdate, fromTopicSlug, reviewMode,
   isLoading = false,
   emptyMessage = 'No words match the current filters.',
   onWordSelect, selectedWordId,
 }: Props) {
   useWordListScrollRestore(isLoading)
   const mobile = useIsMobile()
-  const {expandedWordId, toggleExpanded} = useWordListDisclosure(pageWords, isLoading, dictionaryRows)
+  const {expandedWordId, toggleExpanded} = useWordListDisclosure(pageWords, isLoading)
   const filterKey = JSON.stringify([wordSearch, sortBy, thenSortBy, levelFilter, posFilter, cefrFilter, topicFilter, completeness])
   const scrollRef = useRef<HTMLDivElement>(null)
   const viewKey = JSON.stringify([filterKey, page, pageSize])
@@ -146,10 +144,9 @@ export function WordCollectionView({
           ) : (
             <>
               {mobile
-                ? dictionaryRows
-                  ? <DictionaryWordList words={pageWords} wordList={wordList} expandedWordId={expandedWordId}
-                    onToggleExpanded={toggleExpanded} pendingWordIds={pendingWordIds ?? (pendingWordId === null ? undefined : new Set([pendingWordId]))} onUpdate={onUpdate} />
-                  : <WordCardList words={pageWords} wordList={wordList} pendingWordId={pendingWordId} pendingWordIds={pendingWordIds} fromTopicSlug={fromTopicSlug} onUpdate={onUpdate} reviewMode={reviewMode} />
+                ? <WordCardList words={pageWords} wordList={wordList} pendingWordId={pendingWordId}
+                  pendingWordIds={pendingWordIds} fromTopicSlug={fromTopicSlug} onUpdate={onUpdate} reviewMode={reviewMode}
+                  expandedWordId={expandedWordId} onToggleExpanded={toggleExpanded} />
                 : <WordTable words={pageWords} wordList={wordList} pendingWordId={pendingWordId} pendingWordIds={pendingWordIds} fromTopicSlug={fromTopicSlug} onUpdate={onUpdate} onWordSelect={onWordSelect} selectedWordId={selectedWordId} />}
             </>
           )}

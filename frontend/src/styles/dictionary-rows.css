@@ -1,4 +1,4 @@
-/* Only All Words uses this flat dictionary surface. */
+/* Shared flat surface for vocabulary collection cards. */
 .dictionary-word-list { background: var(--surface); }
 .dictionary-word-row {
   position: relative;

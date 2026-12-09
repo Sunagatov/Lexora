@@ -2,7 +2,7 @@ import {useEffect} from 'react'
 import {useLocation, useNavigate} from 'react-router-dom'
 import type {Word} from '@/features/words/types/wordTypes'
 
-/** Shared by both All Words entry points; other collections opt out. */
+/** Stable-ID disclosure state shared by vocabulary and review lists. */
 export function useWordListDisclosure(words: Word[], loading: boolean, enabled = true) {
   const location = useLocation()
   const navigate = useNavigate()

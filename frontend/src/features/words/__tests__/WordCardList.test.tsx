@@ -57,13 +57,16 @@ function swipeCard(card: HTMLElement, end = 195) {
   }
 }
 
+function expand(term: string) { fireEvent.click(screen.getByRole('button', {name: new RegExp(`^${term} `)})) }
+
 describe('WordCardList', () => {
   it('edits from the word menu while preserving the current list context', () => {
     const router = createMemoryRouter([
-      {path: '/', element: <WordCardList words={[makeWord(1, 'hola')]} pendingWordId={null} onUpdate={vi.fn()} />},
+      {path: '/', element: <WordCardList words={[makeWord(1, 'hola')]} fromTopicSlug="greetings" pendingWordId={null} onUpdate={vi.fn()} />},
       {path: '/words/1/edit', element: <div>Editor</div>},
     ], {initialEntries: ['/?search=hola&page=2']})
     render(<QueryClientProvider client={new QueryClient()}><RouterProvider router={router} /></QueryClientProvider>)
+    expand('hola')
     const actions = screen.getByRole('button', {name: 'Actions for hola'})
     fireEvent.click(actions)
     fireEvent.click(screen.getByRole('button', {name: 'Close word actions'}))
@@ -73,6 +76,7 @@ describe('WordCardList', () => {
     fireEvent.click(screen.getByRole('link', {name: 'Edit word & topics'}))
     expect(router.state.location.pathname).toBe('/words/1/edit')
     expect(router.state.location.state.returnTo).toMatchObject({pathname: '/', search: '?search=hola&page=2'})
+    expect(router.state.location.state.fromTopicSlug).toBe('greetings')
   })
 
   it('requires confirmation before moving a word to Trash and preserves it after a failed request', async () => {
@@ -83,6 +87,7 @@ describe('WordCardList', () => {
     client.setQueryData(queryKeys.words, [word])
     const router = createMemoryRouter([{path: '/', element: <WordCardList words={[word]} pendingWordId={null} onUpdate={vi.fn()} />}])
     render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>)
+    expand('hola')
     fireEvent.click(screen.getByRole('button', {name: 'Actions for hola'}))
     fireEvent.click(screen.getByRole('button', {name: 'Move to Trash'}))
     expect(deleteWord).not.toHaveBeenCalled()
@@ -101,22 +106,24 @@ describe('WordCardList', () => {
     client.setQueryData(queryKeys.words, [word])
     const router = createMemoryRouter([{path: '/', element: <WordCardList words={[word]} pendingWordId={null} onUpdate={vi.fn()} />}])
     render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>)
+    expand('hola')
     fireEvent.click(screen.getByRole('button', {name: 'Actions for hola'}))
     fireEvent.click(screen.getByRole('button', {name: 'Move to Trash'}))
     await act(async () => { fireEvent.click(screen.getByRole('button', {name: 'Move to Trash'})) })
     expect(client.getQueryData(queryKeys.words)).toEqual([])
     expect(screen.queryByRole('dialog')).toBeNull()
   })
-  it('keeps pronunciation with the term in the word link and audio outside it', () => {
+  it('keeps pronunciation in the disclosure and audio outside it', () => {
     const router = createMemoryRouter([{path: '/', element: <WordCardList words={[makeWord(1, 'hola', {language: 'es', pronunciation_easy: 'о́ла'})]} pendingWordId={null} onUpdate={vi.fn()} />}])
     const {container} = render(<QueryClientProvider client={new QueryClient()}><RouterProvider router={router} /></QueryClientProvider>)
     const hint = container.querySelector('.word-easy-pronunciation')!
     expect(hint.textContent).toBe('о́ла')
-    expect(hint.closest('a')?.className).toBe('word-card-body-tap')
+    expect(hint.closest('button')?.className).toBe('dictionary-row-disclosure')
     expect(hint.previousElementSibling?.textContent).toBe('hola')
     const speaker = screen.getByRole('button', {name: 'Pronounce hola'})
     expect(speaker.closest('a')).toBeNull()
-    expect(speaker.parentElement?.className).toBe('word-card-actions')
+    expect(speaker.closest('.dictionary-row-disclosure')).toBeNull()
+    expect(speaker.parentElement?.className).toBe('dictionary-row-summary')
     expect(container.querySelector('a button')).toBeNull()
   })
 
@@ -165,7 +172,7 @@ describe('WordCardList', () => {
       fireEvent(card, event)
       if (type === 'pointermove') {
         await waitFor(() => expect(card.style.getPropertyValue('--swipe-x')).toBe('95px'))
-        expect(card.classList.contains('swipe-dragging')).toBe(true)
+        expect(card.classList.contains('vocabulary-dragging')).toBe(true)
       }
     }
     await act(async () => {})
@@ -174,7 +181,7 @@ describe('WordCardList', () => {
     expect(router.state.location.pathname).toBe('/')
     expect(screen.queryByRole('button', {name: 'Undo'})).toBeNull()
   })
-  it('shows all translations without an expand button or changing the rating', () => {
+  it('shows the first meaning then all translations inside the shared disclosure', () => {
     const translations = ['холодный', 'прохладный', 'остывший', 'неприветливый']
     const onUpdate = vi.fn()
     const router = createMemoryRouter([{
@@ -184,6 +191,9 @@ describe('WordCardList', () => {
 
     render(<QueryClientProvider client={new QueryClient()}><RouterProvider router={router} /></QueryClientProvider>)
 
+    expect(screen.getByText(translations[0])).toBeTruthy()
+    expect(screen.queryByText(translations.join(' · '))).toBeNull()
+    expand('cold')
     expect(screen.getByText(translations.join(' · '))).toBeTruthy()
     expect(screen.queryByRole('button', {name: /Expand translations/})).toBeNull()
     expect(router.state.location.pathname).toBe('/')
@@ -221,7 +231,8 @@ describe('WordCardList', () => {
 
     render(<QueryClientProvider client={new QueryClient()}><RouterProvider router={router} /></QueryClientProvider>)
 
-    fireEvent.click(screen.getByRole('button', {name: /okay/i}))
+    expand('alpha')
+    fireEvent.click(screen.getByRole('button', {name: /Knowledge level for alpha: Okay/}))
 
     fireEvent.click(screen.getByRole('button', {name: 'Close knowledge selector'}))
 

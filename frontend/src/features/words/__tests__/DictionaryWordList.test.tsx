@@ -209,11 +209,11 @@ it('keeps speaker, favorite, menu, picker and word link outside disclosure and s
 })
 
 
-it('keeps Favorites on its existing cards when reached through the production router', async () => {
+it('uses the same compact cards in Favorites through the production router', async () => {
   const {router} = await setup()
   await act(async () => { await router.navigate('/favorites') })
-  await waitFor(() => expect(document.querySelectorAll('.word-card')).toHaveLength(2))
-  expect(document.querySelector('.dictionary-word-list')).toBeNull()
+  await waitFor(() => expect(document.querySelectorAll('.dictionary-word-row')).toHaveLength(2))
+  expect(document.querySelector('.word-card')).toBeNull()
 })
 
 })

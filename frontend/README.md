@@ -139,32 +139,35 @@ or session IDs. Each page has a 60-signal/minute limit; telemetry failures do
 not change application requests. Server routing, ingestion limits and dashboard
 configuration belong to Vault.
 
-## All Words dictionary rows
+## Compact dictionary cards
 
-Both All Words entry points — the home screen at `/` (`VocabularyPage`) and
-`/words` (`AllWordsPage`) — use the shared dictionary renderer and disclosure
-state. At widths up to 860 px, they show one flat surface with 9 px row padding
-and dividers. Each collapsed row has a bold wrapping term, pronunciation,
-one Russian meaning (or its existing translation when Russian is unavailable),
-a speaker and a noninteractive, screen-reader-labelled knowledge dot. Other
-collections, Daily Word Mix and the desktop table retain their existing layouts.
+WordCardList uses the shared compact dictionary renderer by default. Home All
+words (`/`), the alternate `/words` page, Favorites, topic/subtopic lists and the
+Daily Word Mix list all use the same style; WordCollectionView has no per-screen
+opt-in. Existing desktop tables and focused single-word practice have separate
+layouts and retain their screen-specific controls.
 
-The term/meaning area is one keyboard-accessible disclosure, with at most one
-word expanded. Its details contain the stored definition, translations, examples,
-notes, lexical badges, Favorite/menu actions and the existing LevelDropdown.
-Level saves retain the existing optimistic update, pending lock and rollback/error
-handling, so the dot and pill follow the same cached word. Data is never enriched
-or rewritten to populate the row.
+Cards use one flat surface with 9 px row padding and dividers in both themes.
+The collapsed row contains a wrapping bold term, existing pronunciation, one
+Russian meaning (or the existing translation fallback), speaker and an accessible
+informational level dot. One keyboard-accessible disclosure opens the stored
+meanings/examples/notes, lexical badges, Favorite/menu actions and LevelDropdown.
+At most one stable word ID is expanded. The level pill and dot follow the same
+cached word, retaining pending locks, save errors and rollback.
 
-Only the expanded details contain the same-tab Open word page link. Existing
-list context carries the stable expanded word ID and scroll position; both the
-word page Back control and browser Back restore the filters, page, scroll and
-expanded row. Closing/reopening a row does not replay an older restored scroll.
-Expansion is cleared when its word leaves the loaded visible page.
+The separate same-tab Open word page link preserves the collection's original
+route, filters, page, scroll, expanded ID and topic slug. Both the word page's
+Back control and browser Back restore that context. Expansion clears when its ID
+leaves the loaded page; toggling a row does not replay an older scroll position.
 
-All Words swipe mappings remain right = Strong (4), left = Parked (5), including
-both feedback styles. The disclosure explicitly allows swipes; speakers and
-expanded actions do not. Drag-generated clicks cannot toggle the disclosure,
-while ordinary taps, keyboard activation, native vertical scroll and pinch zoom
-remain available. Regressions cover disclosure/navigation, action isolation,
-save success/error, overlapping pending saves and the unchanged shared card paths.
+Regular list mappings remain right = Strong (4), left = Parked (5), with Classic
+or Slide feedback. The Daily Word Mix list keeps its review behaviour, including
+recording the current level again and completing an uncompleted queue item once.
+Its existing Classic feedback remains. Actions are outside disclosure/swipe
+controls, drag-generated clicks are suppressed, and vertical scroll/pinch zoom
+remain native. No vocabulary content is invented or changed to populate cards.
+
+Regression coverage uses the production router for both All words routes,
+Favorites, parent/child/subtopic lists and Daily Word Mix list. It covers inline
+expansion, word-page return context, topic metadata, action isolation, save
+success/error, per-word pending locks and same-level review completion.
