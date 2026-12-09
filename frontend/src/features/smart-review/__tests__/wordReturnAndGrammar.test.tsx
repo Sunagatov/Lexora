@@ -35,6 +35,7 @@ it.each(['list', 'swipe'])('returns to Daily Mix after opening word details from
   ], {initialEntries: ['/smart-review']})
   const client = new QueryClient({defaultOptions: {queries: {retry: false}}})
   render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>)
+  if (view === 'list') fireEvent.click(screen.getByRole('button', {name: /^hello /}))
   fireEvent.click(document.querySelector('a[href="/words/1"]')!)
   await screen.findByRole('button', {name: 'Back'})
   fireEvent.click(screen.getByRole('button', {name: 'Back'}))
