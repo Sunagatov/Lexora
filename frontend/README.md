@@ -147,6 +147,17 @@ Daily Word Mix list all use the same style; WordCollectionView has no per-screen
 opt-in. Existing desktop tables and focused single-word practice have separate
 layouts and retain their screen-specific controls.
 
+On phones/tablets the language flag and Lexora brand remain in the app header.
+Every collection keeps its title/breadcrumb, count, progress and sort/filter/search
+controls in one rounded surface below it. Progress still follows the summary
+preference. Search focus expands the field and temporarily hides bottom controls.
+The pagination panel uses the full row for Previous, page count, Next and the
+native page-size picker. The purple Add word button floats 12 px above that panel
+on routes that support quick add, without reducing pagination width. Scroll
+padding keeps the last word's actions reachable; empty collections retain quick
+add above the safe area. The alternate library page keeps the same scroll owner
+with its controls sticky and pagination fixed at the bottom on narrow screens.
+
 Cards use one flat surface with 9 px row padding and dividers in both themes.
 The collapsed row contains a wrapping bold term, existing pronunciation, one
 Russian meaning (or the existing translation fallback), speaker and an accessible

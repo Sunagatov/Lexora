@@ -86,22 +86,6 @@
   gap: 10px;
 }
 
-.app-header-collection { border-bottom: 0; }
-.app-header-collection-title { flex: 1; min-width: 0; }
-.app-header-collection .app-header-left { gap: 5px; }
-.app-header-collection .app-header-language-flag { flex: none; }
-.app-header-collection-back {
-  display: grid;
-  width: 44px;
-  height: 44px;
-  margin-inline-start: -6px;
-  flex: none;
-  place-items: center;
-  border-radius: var(--radius-sm);
-  color: var(--header-text);
-}
-.app-header-collection .app-header-actions { gap: 2px; }
-
 .app-header-logout {
   background: transparent;
   border: 1px solid var(--sidebar-border);

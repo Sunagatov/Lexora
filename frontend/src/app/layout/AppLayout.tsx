@@ -14,7 +14,6 @@ import {isIOSApp} from '@/shared/platform'
 export type AppLayoutOutletContext = {
   drawerOpen: boolean
   setDrawerOpen: (open: boolean) => void
-  collectionHeadingSlot?: {target: HTMLElement; showProgress: boolean}
 }
 
 function isStudyRoute(pathname: string) {
@@ -27,11 +26,6 @@ export function AppLayout() {
   const mobile = useIsMobile()
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [quickAddOpen, setQuickAddOpen] = useState(false)
-  const [collectionHeadingTarget, setCollectionHeadingTarget] = useState<HTMLDivElement | null>(null)
-  const compactLibraryHeader = mobile && (location.pathname === routes.home || location.pathname === routes.favorites)
-  const collectionHeadingSlot = compactLibraryHeader && collectionHeadingTarget
-    ? {target: collectionHeadingTarget, showProgress: preferences.summary && !drawerOpen}
-    : undefined
   const hasDrawer = isStudyRoute(location.pathname) || location.pathname === routes.account || location.pathname.startsWith(`${routes.account}/`)
   const canAddWord = location.pathname === routes.home || location.pathname === routes.allWords || location.pathname === routes.favorites || location.pathname.startsWith('/topics/')
   const showAddWord = canAddWord && !drawerOpen
@@ -48,11 +42,10 @@ export function AppLayout() {
       <LanguageRouteContext />
       <UsageTracker />
       <AppHeader hasDrawer={hasDrawer} drawerOpen={drawerOpen}
-        onOpenDrawer={hasDrawer ? () => setDrawerOpen(open => !open) : undefined}
-        collectionHeadingRef={compactLibraryHeader ? setCollectionHeadingTarget : undefined} />
+        onOpenDrawer={hasDrawer ? () => setDrawerOpen(open => !open) : undefined} />
       <div className="app-body">
         <div key={location.pathname} className="page-enter">
-          <Outlet context={{drawerOpen, setDrawerOpen, collectionHeadingSlot} satisfies AppLayoutOutletContext} />
+          <Outlet context={{drawerOpen, setDrawerOpen} satisfies AppLayoutOutletContext} />
         </div>
       </div>
       <AppFooter />

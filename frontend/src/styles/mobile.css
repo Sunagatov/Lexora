@@ -173,26 +173,19 @@
   /* ─────────────────────────────────────────────────────────── */
 
   .app-shell {
+    --mobile-fab-size: 50px;
+    --mobile-pagination-height: calc(39px + env(safe-area-inset-bottom, 0px));
     height: 100dvh;
     display: flex;
     flex-direction: column;
   }
 
-  .app-shell[data-ios] > .app-header-collection {
+  .app-shell[data-ios] > .app-header {
     /* Use the space under the cutout while keeping the title below the status icons. */
     --status-bar-overlap: clamp(8px, calc(env(safe-area-inset-top, 0px) - 30px), 22px);
     --collection-header-inset: max(0px, calc(env(safe-area-inset-top, 0px) - var(--status-bar-overlap)));
     padding-top: var(--collection-header-inset);
     height: calc(var(--header-height) + var(--collection-header-inset));
-  }
-
-  .app-shell[data-ios] .toolbar-card-compact {
-    gap: 6px;
-    padding-bottom: 4px;
-  }
-
-  .app-shell[data-ios] .toolbar-card-compact .toolbar-actions-row:not(.is-searching) :is(.word-list-control, .toolbar-inline-search) {
-    height: 36px;
   }
 
   .app-body {
@@ -438,33 +431,25 @@
     padding: 4px 8px calc(4px + env(safe-area-inset-bottom, 0px));
   }
 
-  /* Make room for the iPhone quick-add button beside pagination. */
-  .app-shell:has(> .fab-mobile) {
-    --mobile-fab-size: 50px;
-    --pagination-bottom-padding: max(4px, calc(env(safe-area-inset-bottom, 0px) - 20px));
-  }
-
+  /* Add floats above the full-width pagination panel, never inside its row. */
   .fab.fab-mobile {
     width: var(--mobile-fab-size);
     height: var(--mobile-fab-size);
     right: calc(13px + env(safe-area-inset-right, 0px));
-    bottom: var(--pagination-bottom-padding);
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
   }
 
-  .app-shell:has(> .fab-mobile) .pagination-bar {
-    padding-bottom: var(--pagination-bottom-padding);
-    padding-right: calc(var(--mobile-fab-size) + 12px);
+  .app-shell:has(.pagination-bar) > .fab-mobile {
+    bottom: calc(var(--mobile-pagination-height) + 12px);
   }
 
-  .app-shell:has(> .fab-mobile) .pagination-mobile {
-    min-height: var(--mobile-fab-size);
+  .pagination-mobile {
     padding-inline: 0;
     gap: 6px;
   }
 
-  .app-shell:has(> .fab-mobile) .pagination-mobile .page-size-picker {
-    flex-basis: auto;
-    padding-inline: 6px;
+  .pagination-mobile .page-size-picker {
+    flex: 0 0 116px;
   }
 
   .app-shell:has(.toolbar-actions-row.is-searching) > .fab-mobile {
@@ -476,6 +461,25 @@
   }
 
   .word-collection-scroll > .main-inner { padding-bottom: 12px; }
+
+  .app-shell:has(> .fab-mobile) .word-collection-scroll > .main-inner {
+    padding-bottom: calc(var(--mobile-fab-size) + 24px);
+  }
+
+  /* The separate library route keeps its existing scroll owner. */
+  .all-words-page {
+    width: 100%;
+    padding: 4px 8px calc(var(--mobile-pagination-height) + var(--mobile-fab-size) + 24px);
+  }
+  .all-words-page > .breadcrumb { display: none; }
+  .all-words-page > .toolbar-card { position: sticky; top: 0; z-index: 10; margin-bottom: 10px; }
+  .pagination-bar.pagination-bar-standalone {
+    position: fixed;
+    bottom: 0;
+    left: 8px;
+    right: 8px;
+    margin: 0 auto;
+  }
 
   /* Hide table, show cards */
   .word-table-wrap {

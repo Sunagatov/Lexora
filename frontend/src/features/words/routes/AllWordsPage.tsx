@@ -269,7 +269,9 @@ export function AllWordsPage() {
         </div>
       )}
 
-      {total > 0 && <WordPagination page={page} totalPages={totalPages} pageSize={pageSize} onPage={s.setPage} onPageSize={s.setPageSize} />}
+      {total > 0 && <div className="pagination-bar pagination-bar-standalone">
+        <WordPagination page={page} totalPages={totalPages} pageSize={pageSize} onPage={s.setPage} onPageSize={s.setPageSize} />
+      </div>}
 
       {/* Bulk action bar */}
       {selected.size > 0 && (

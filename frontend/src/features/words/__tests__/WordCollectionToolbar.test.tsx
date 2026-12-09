@@ -3,11 +3,11 @@ import {act, fireEvent, render, screen, within} from '@testing-library/react'
 import {describe, expect, it, vi} from 'vitest'
 import {WordCollectionToolbar} from '../components/WordCollectionToolbar'
 
-function Toolbar({headingTarget, showProgress = true}: {headingTarget?: HTMLElement; showProgress?: boolean}) {
+function Toolbar({progressReady = true}: {progressReady?: boolean}) {
   const [search, setSearch] = useState('')
   const change = vi.fn()
   return <WordCollectionToolbar
-    headingSlot={headingTarget ? {target: headingTarget, showProgress} : undefined}
+    progressReady={progressReady}
     wordSearch={search} setWordSearch={setSearch} sortBy="level-asc" setSortBy={change}
     levelFilter="all" setLevelFilter={change} posFilter={null} setPosFilter={change}
     cefrFilter={null} setCefrFilter={change} completeness="all" setCompleteness={change}
@@ -17,24 +17,24 @@ function Toolbar({headingTarget, showProgress = true}: {headingTarget?: HTMLElem
 }
 
 describe('permanent vocabulary search', () => {
-  it('places the vocabulary heading in the shared header and shows progress above the search controls', () => {
-    const header = document.createElement('header')
-    render(<Toolbar headingTarget={header} />)
+  it('keeps the collection heading, progress and search controls together below the brand header', () => {
+    const {container} = render(<Toolbar />)
+    const panel = within(container.querySelector('.toolbar-card') as HTMLElement)
 
-    expect(within(header).getByRole('heading', {name: 'All words'})).toBeTruthy()
-    expect(within(header).getByLabelText('100 matching words').tagName).toBe('SPAN')
+    expect(panel.getByRole('heading', {name: 'All words'})).toBeTruthy()
+    expect(panel.getByLabelText('100 matching words').tagName).toBe('SPAN')
+    expect(panel.getByRole('button', {name: 'Sort words'})).toBeTruthy()
+    expect(panel.getByRole('button', {name: 'Toggle filters'})).toBeTruthy()
     const progress = screen.getByRole('progressbar', {name: 'Topic progress'})
     const search = screen.getByRole('searchbox', {name: 'Search words'})
     expect(progress.compareDocumentPosition(search) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(screen.getByText('100.00%')).toBeTruthy()
   })
 
-  it('keeps the count in the shared header when progress summaries are disabled', () => {
-    const header = document.createElement('header')
-    render(<Toolbar headingTarget={header} showProgress={false} />)
+  it('keeps the collection count while its progress summary is loading', () => {
+    render(<Toolbar progressReady={false} />)
 
-    expect(within(header).getByLabelText('100 matching words')).toBeTruthy()
-    expect(within(header).queryByRole('button', {name: /progress/i})).toBeNull()
+    expect(screen.getByLabelText('100 matching words')).toBeTruthy()
     expect(screen.queryByRole('progressbar')).toBeNull()
   })
 

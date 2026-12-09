@@ -1,4 +1,4 @@
-import {Link, useLocation, useNavigate} from 'react-router-dom'
+import {useLocation, useNavigate} from 'react-router-dom'
 import {useSyncExternalStore} from 'react'
 import {routes} from '@/app/routes'
 import {WordRouteBreadcrumb} from '@/features/words/components/WordRouteBreadcrumb'
@@ -9,10 +9,9 @@ type Props = {
   hasDrawer?: boolean
   drawerOpen?: boolean
   onOpenDrawer?: () => void
-  collectionHeadingRef?: (element: HTMLDivElement | null) => void
 }
 
-export function AppHeader({hasDrawer = false, drawerOpen = false, onOpenDrawer, collectionHeadingRef}: Props) {
+export function AppHeader({hasDrawer = false, drawerOpen = false, onOpenDrawer}: Props) {
   const navigate = useNavigate()
   const location = useLocation()
   const inAccount = location.pathname === routes.account || location.pathname.startsWith(`${routes.account}/`)
@@ -20,29 +19,18 @@ export function AppHeader({hasDrawer = false, drawerOpen = false, onOpenDrawer, 
   const profile = languageProfile(language.language)
 
   return (
-    <header className={`app-header${collectionHeadingRef ? ' app-header-collection' : ''}`}>
+    <header className="app-header">
       <div className="app-header-left">
-        {collectionHeadingRef ? <>
-          {location.pathname === routes.favorites ? (
-            <Link to={routes.home} className="app-header-collection-back" aria-label="Back to All words">
-              <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="m12 5-5 5 5 5" />
-              </svg>
-            </Link>
-          ) : <img className="app-header-language-flag" src={profile.favicon} alt={profile.name} />}
-          <div className="app-header-collection-title" ref={collectionHeadingRef} />
-        </> : <>
-          <button type="button" className="app-header-brand" onClick={() => {
-            if (inAccount) {
-              const target = accountReturnTarget(location.state, language.language)
-              navigate(target.to, {state: target.state})
-            } else navigate(routes.home)
-          }}>
-            <img className="app-header-language-flag" src={profile.favicon} alt="" />
-            Lexora
-          </button>
-          <WordRouteBreadcrumb />
-        </>}
+        <button type="button" className="app-header-brand" onClick={() => {
+          if (inAccount) {
+            const target = accountReturnTarget(location.state, language.language)
+            navigate(target.to, {state: target.state})
+          } else navigate(routes.home)
+        }}>
+          <img className="app-header-language-flag" src={profile.favicon} alt="" />
+          Lexora
+        </button>
+        <WordRouteBreadcrumb />
       </div>
       <div className="app-header-actions">
         {hasDrawer && (
