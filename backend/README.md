@@ -48,6 +48,12 @@ connection establishment to three seconds and statements to two seconds.
 HTTP 5xx completion records use ERROR regardless of duration; successful slow
 requests retain WARNING and routine successful requests remain DEBUG.
 
+Word edits refresh previously loaded state after acquiring the shared writer
+lock, so partial explanation edits and rating history use the latest committed
+values. Offline sync takes feature locks before row locks and refreshes locked
+objects before conflict comparison. Queue completion shares the generation
+lock and revalidates cached queue/item state before recording completion.
+
 Word-page reads join scalar relationships to avoid two database round trips.
 Smart Review candidates load only identities, CEFR and topic IDs before choosing
 a queue; full content is loaded for selected words. Write/locking paths keep

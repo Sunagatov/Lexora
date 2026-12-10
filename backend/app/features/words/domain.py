@@ -13,6 +13,10 @@ def lock_word_identities(db: Session) -> None:
     """Coordinate new identities with reviewed workbook imports on PostgreSQL."""
     if isinstance(db, Session) and db.get_bind().dialect.name == "postgresql":
         db.execute(text("SELECT pg_advisory_xact_lock(1279611471)"))
+    elif isinstance(db, Session) and db.get_bind().dialect.name == "sqlite":
+        connection = db.connection()
+        if not connection.connection.driver_connection.in_transaction:
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
 
 
 def existing_normalized_terms(

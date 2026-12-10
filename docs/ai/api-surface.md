@@ -17,6 +17,13 @@ This is a concise route summary based on inspected routers. Inspect router and s
 - API-key protected: `POST /api/words/bulk` uses `X-Api-Key`.
 - Session + CSRF protected: routers mounted in `backend/app/main.py` with `verify_session` and `verify_csrf`.
 
+Offline writes waiting for device storage reject with HTTP-style 409 if the
+learning or translation language changes before application. No replica change
+is queued in that case; retry in the original language. Server offline conflict
+checks compare current locked rows, including when a session already cached the
+same entity. Online partial word edits preserve unrelated committed explanation
+fields and record progress from the current level.
+
 Session cookies contain random opaque tokens; only credential-bound token hashes,
 credential fingerprints and expirations are stored in `lexora_auth_sessions`. Password/
 signing-secret changes invalidate earlier sessions; startup and new login purge

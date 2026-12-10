@@ -67,8 +67,26 @@ afterEach(() => {
   Reflect.deleteProperty(navigator, 'locks')
   localStorage.removeItem('lexora-offline-logout')
   localStorage.removeItem('lexora-offline-access')
+  localStorage.removeItem('lexora-language-preferences')
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
+})
+
+it.each(['library', 'translation'])('does not apply a waiting offline edit in a changed %s context', async kind => {
+  const {request} = await setup()
+  const {setLanguagePreferences} = await import('@/features/languages/api')
+  const before = structuredClone(fake.replica)
+  let release!: () => void
+  fake.lock = new Promise<void>(resolve => { release = resolve })
+  const pending = kind === 'library'
+    ? request('/api/topics', {method: 'POST', body: JSON.stringify({name: 'English topic'})})
+    : request(`/api/words/${fake.replica!.words[0].id}`, {method: 'PUT', body: JSON.stringify({definition: 'Russian explanation'})})
+  setLanguagePreferences(kind === 'library'
+    ? {language: 'es', translationLanguage: 'ru'}
+    : {language: 'en', translationLanguage: 'en'})
+  release()
+  await expect(pending).rejects.toMatchObject({status: 409})
+  expect(fake.replica).toEqual(before)
 })
 
 it('saves the library in the packaged iOS app without a service worker', async () => {

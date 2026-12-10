@@ -288,11 +288,20 @@ export function initializeOffline(onRefresh: (resetLists?: boolean) => void): Pr
       if (!hasOfflineAccess()) throw new ApiError(401, 'Sign in online to open your saved library.')
       const url = new URL(path, window.location.href)
       const method = init.method?.toUpperCase() ?? 'GET'
+      const context = {...languagePreferences()}
+      const assertWriteContext = () => {
+        const current = languagePreferences()
+        if (!['GET', 'HEAD'].includes(method) &&
+          (current.language !== context.language || current.translationLanguage !== context.translationLanguage)) {
+          throw new ApiError(409, 'The library or translation language changed before this edit could be saved. Retry it in the original language.')
+        }
+      }
       if (status.restorePaused && !['GET', 'HEAD'].includes(method)) {
         throw new ApiError(409, 'Resume the restored library before making changes.')
       }
       const result = usesSavedReplica(url.pathname, method) ? await withOfflineLock(async () => {
         const replica = await readReplica()
+        assertWriteContext()
         if (replica?.restorePaused && method !== 'GET') throw new ApiError(409, 'Resume the restored library before making changes.')
         return replica ? localRequest(replica, url, method, init) : UNHANDLED
       }) : UNHANDLED
@@ -302,6 +311,7 @@ export function initializeOffline(onRefresh: (resetLists?: boolean) => void): Pr
       }
       if (!navigator.onLine || status.offline) throw new ApiError(503, 'This feature needs internet. Words, topics, search, practice and knowledge changes are available offline.')
       if (status.pending && method !== 'GET') throw new ApiError(409, 'Sync your saved edits before using this online feature.')
+      assertWriteContext()
       const value = await network(path, init)
       if (init.method && (path.startsWith('/api/words/import/') || path.startsWith('/api/trash/purge'))) await syncOffline(true)
       return value

@@ -1,4 +1,4 @@
-from datetime import UTC, datetime, timezone
+from datetime import UTC, datetime
 
 from fastapi import HTTPException
 from sqlalchemy import bindparam, func, select
@@ -234,9 +234,13 @@ def create_word(db: Session, payload: WordCreate, *, commit: bool = True) -> Wor
 def update_word(
     db: Session, word: Word, payload: WordUpdate, *, commit: bool = True, occurred_at: datetime | None = None
 ) -> Word:
+    lock_word_identities(db)
+    if isinstance(db, Session):
+        # The router can load the object before another writer commits. The
+        # lock serializes writes, but does not refresh SQLAlchemy's identity map.
+        db.refresh(word)
     if payload.language is not None and payload.language != word.language:
         raise HTTPException(400, "Words cannot be moved between languages")
-    lock_word_identities(db)
     effective_term = _effective_term(word, payload)
     target_topic_ids = _target_topic_ids(word, payload)
     if _requires_duplicate_check(word, payload, effective_term):

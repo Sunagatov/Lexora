@@ -4,12 +4,13 @@ from datetime import UTC, datetime, timedelta
 from typing import cast
 
 from sqlalchemy import func, select, update
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import Session, selectinload
 
 from app.features.languages.catalog import learning_language
 from app.features.smart_review.exceptions import QueueItemNotFoundError, QueueNotActiveError
 from app.features.smart_review.model import StudyQueue, StudyQueueItem
 from app.features.words.model import Word
+from app.shared.transaction_locks import lock_language_transaction
 
 
 def queue_needs_regeneration(queue: StudyQueue) -> bool:
@@ -24,11 +25,16 @@ def queue_needs_regeneration(queue: StudyQueue) -> bool:
 
 
 def complete_queue_item(db, item_id: int) -> StudyQueue:
-    item: StudyQueueItem | None = cast(StudyQueueItem | None, db.get(StudyQueueItem, item_id))
+    lock_language_transaction(db, 71001, learning_language(db))
+    if isinstance(db, Session):
+        item = db.get(StudyQueueItem, item_id, populate_existing=True)
+    else:
+        item = db.get(StudyQueueItem, item_id)
     if item is None:
         raise QueueItemNotFoundError
 
-    queue: StudyQueue | None = cast(StudyQueue | None, db.get(StudyQueue, item.queue_id))
+    queue: StudyQueue | None = cast(StudyQueue | None, db.get(StudyQueue, item.queue_id, populate_existing=True)
+                                    if isinstance(db, Session) else db.get(StudyQueue, item.queue_id))
     now = datetime.now(UTC)
     if queue is None or not queue.is_active:
         raise QueueNotActiveError
@@ -39,7 +45,7 @@ def complete_queue_item(db, item_id: int) -> StudyQueue:
     if expires_at <= now or (getattr(queue, "language", None) or "en") != learning_language(db):
         raise QueueNotActiveError
 
-    word = db.get(Word, item.word_id)
+    word = db.get(Word, item.word_id, populate_existing=True) if isinstance(db, Session) else db.get(Word, item.word_id)
     if word is None or word.deleted_at is not None or not word.is_active:
         raise QueueNotActiveError
 

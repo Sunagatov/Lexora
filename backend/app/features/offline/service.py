@@ -23,6 +23,7 @@ from app.features.words.api import (
     assert_word_restore_allowed,
     clean_word_entries,
     create_word,
+    lock_word_identities,
     restore_word,
     soft_delete_word,
     update_word,
@@ -33,6 +34,7 @@ from app.features.words.model import Word
 from app.features.words.schemas import WordCreate, WordResponse, WordUpdate
 from app.shared.config import settings
 from app.shared.text import slugify
+from app.shared.transaction_locks import lock_language_transaction
 
 
 class OfflineChange(BaseModel):
@@ -279,7 +281,12 @@ def apply_change(
             raise HTTPException(409, "Offline operation ID was reused with different content")
         return previous.result
 
+    # Online writes/imports take feature locks before changing rows. Acquire
+    # them in the same order, before FOR UPDATE, to avoid a row/advisory cycle.
+    lock_word_identities(db)
     is_word = change.entity == "word"
+    if not is_word:
+        lock_language_transaction(db, 71002, learning_language(db))
     model = Word if is_word else Topic
     serialize = word_data if is_word else topic_data
     if change.action == "create":
@@ -301,7 +308,7 @@ def apply_change(
             stmt = with_word_details(stmt)
         else:
             stmt = stmt.options(selectinload(Topic.words))
-        item = db.scalar(stmt)
+        item = db.scalar(stmt.execution_options(populate_existing=True))
         if item is None:
             raise HTTPException(
                 409,
