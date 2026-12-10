@@ -134,7 +134,7 @@ def get_word_by_id(db: Session, word_id: int) -> Word | None:
 
 
 def get_word_by_id_including_deleted(db: Session, word_id: int) -> Word | None:
-    return db.scalar(with_word_details(select(Word).where(Word.id == word_id, Word.language == learning_language(db))))
+    return db.scalar(with_word_details(select(Word).where(Word.id == word_id, Word.language == learning_language(db))).execution_options(populate_existing=True))
 
 
 def get_deleted_words(db: Session) -> list[Word]:
@@ -286,6 +286,7 @@ def update_word(
 
 
 def soft_delete_word(db: Session, word: Word, *, commit: bool = True) -> Word:
+    lock_word_identities(db)
     word.deleted_at = datetime.now(UTC)
     word.deleted_via_topic_id = None
     db.add(word)
@@ -294,6 +295,7 @@ def soft_delete_word(db: Session, word: Word, *, commit: bool = True) -> Word:
 
 
 def restore_word(db: Session, word: Word, *, commit: bool = True) -> Word:
+    lock_word_identities(db)
     word.deleted_at = None
     word.deleted_via_topic_id = None
     db.add(word)

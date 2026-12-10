@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
@@ -42,6 +42,15 @@ def get_topic_by_id_with_words(db: Session, topic_id: int) -> Topic | None:
         .options(selectinload(Topic.words).selectinload(Word.topics))
     )
     return db.scalar(stmt)
+
+
+def refresh_topic_for_write(db: Session, topic: Topic, *, with_words: bool = False) -> Topic | None:
+    if not isinstance(db, Session):
+        return topic
+    stmt = select(Topic).where(Topic.id == topic.id, Topic.language == learning_language(db))
+    if with_words:
+        stmt = stmt.options(selectinload(Topic.words).selectinload(Word.topics))
+    return db.scalar(stmt.execution_options(populate_existing=True))
 
 
 def get_topic_by_id_including_deleted(db: Session, topic_id: int) -> Topic | None:
@@ -151,6 +160,7 @@ def list_deleted_topics_for_purge(db, *, deleted_before: datetime | None = None)
         .where(Topic.deleted_at.isnot(None))
         .where(Topic.language == learning_language(db))
         .options(selectinload(Topic.words).selectinload(Word.topics))
+        .execution_options(populate_existing=True)
     )
     if deleted_before is not None:
         stmt = stmt.where(Topic.deleted_at < deleted_before)
@@ -177,7 +187,7 @@ def update_topic(db: Session, topic: Topic, payload: TopicUpdate, *, commit: boo
 
 
 def soft_delete_topic(db: Session, topic: Topic, delete_words: bool = False, *, commit: bool = True) -> Topic:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     topic.deleted_at = now
     if delete_words:
         soft_delete_all_words(topic, now)

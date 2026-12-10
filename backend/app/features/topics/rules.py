@@ -38,7 +38,7 @@ def assert_topic_has_no_active_children(db: Session, topic_id: int) -> None:
 
 
 def assert_slug_available(db: Session, slug: str, exclude_topic_id: int | None = None) -> None:
-    existing = db.scalar(select(Topic).where(Topic.slug == slug, Topic.language == learning_language(db)))
+    existing = db.scalar(select(Topic).where(Topic.slug == slug, Topic.language == learning_language(db)).execution_options(populate_existing=True))
     if existing is None or existing.id == exclude_topic_id:
         return
     detail = (
@@ -56,7 +56,7 @@ def assert_active_topic_name_available(
 ) -> None:
     normalized = name.strip().casefold()
     candidates = db.scalars(
-        select(Topic).where(Topic.language == learning_language(db), Topic.deleted_at.is_(None))
+        select(Topic).where(Topic.language == learning_language(db), Topic.deleted_at.is_(None)).execution_options(populate_existing=True)
     ).all()
     if not any(topic.id != exclude_topic_id and topic.name.strip().casefold() == normalized for topic in candidates):
         return

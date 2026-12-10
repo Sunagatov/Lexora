@@ -256,8 +256,11 @@ after successful online verification and ends when a session rejection is observ
 
 Obvious errors from router code include `400` for invalid topic data, `404` for missing topics, and `409` for conflicts such as duplicate names/slugs or active children.
 
-Topic writes serialize within each learning language before validating names and
-parents. Name uniqueness and exact-name import resolution use Unicode case folding
+Topic writes and Trash purges acquire the shared word writer lock before the
+language lock. Lifecycle decisions reload current names, parents and word/topic
+relationships under these locks; a stale request cannot trash a word newly linked
+elsewhere or restore a word/child topic under a deleted parent. A purge selects
+its deletion candidates after pending restores finish. Name uniqueness and exact-name import resolution use Unicode case folding
 (for example, `Straße` and `STRASSE` conflict).
 
 ## Words

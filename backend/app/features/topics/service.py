@@ -26,8 +26,8 @@ from app.features.topics.exceptions import (
     TopicSlugConflictError as TopicSlugConflictError,
 )
 from app.features.topics.model import Topic
+from app.features.topics.repository import refresh_topic_for_write, soft_delete_topic
 from app.features.topics.repository import restore_topic as persist_topic_restore
-from app.features.topics.repository import soft_delete_topic
 from app.features.topics.repository import update_topic as persist_topic_update
 from app.features.topics.rules import (
     assert_active_topic_name_available as assert_active_topic_name_available,
@@ -51,7 +51,7 @@ from app.features.topics.schemas import TopicCreate, TopicUpdate
 from app.features.topics.sidebar_stats import (
     compute_topic_sidebar_stats as compute_topic_sidebar_stats,
 )
-from app.features.words.api import assert_word_restore_allowed
+from app.features.words.api import assert_word_restore_allowed, lock_word_identities
 from app.shared.text import slugify as slugify
 from app.shared.transaction_locks import lock_language_transaction
 
@@ -61,6 +61,15 @@ def _build_topic_slug(name: str) -> str:
     if not slug:
         raise InvalidTopicNameError(name)
     return slug
+
+
+def _lock_topic_mutation(db: Session, topic: Topic | None = None, *, with_words: bool = False) -> None:
+    # Topic lifecycle operations affect word relationships too. Match offline
+    # sync/import order and refresh only after both locks have been acquired.
+    lock_word_identities(db)
+    lock_language_transaction(db, 71002, learning_language(db))
+    if topic is not None and refresh_topic_for_write(db, topic, with_words=with_words) is None:
+        raise HTTPException(404, "Topic no longer exists")
 
 
 def _build_topic_create_payload(
@@ -79,7 +88,7 @@ def _build_topic_create_payload(
 
 
 def create_topic(db: Session, payload: TopicCreate, *, commit: bool = True) -> Topic:
-    lock_language_transaction(db, 71002, learning_language(db))
+    _lock_topic_mutation(db)
     if getattr(payload, "language", None) is not None and payload.language != learning_language(db):
         raise HTTPException(400, "Topic language must match the selected learning language")
     server_slug = _build_topic_slug(payload.name)
@@ -145,25 +154,20 @@ def create_topic_from_values(
 
 
 def update_topic(db: Session, topic: Topic, payload: TopicUpdate, *, commit: bool = True) -> Topic:
-    lock_language_transaction(db, 71002, learning_language(db))
+    _lock_topic_mutation(db, topic)
     if payload.name is not None and payload.name != topic.name:
         name_value = cast(str, payload.name)
         assert_active_topic_name_available(db, name_value, exclude_topic_id=topic.id)
 
     if payload.slug is not None:
         if payload.slug != topic.slug:
-            slug_value = payload.slug
-            assert slug_value is not None
-            normalized_slug = _build_topic_slug(slug_value)
+            normalized_slug = _build_topic_slug(payload.slug)
             payload.slug = normalized_slug
             assert_slug_available(db, normalized_slug, exclude_topic_id=topic.id)
-    elif payload.name is not None:
-        if payload.name != topic.name:
-            name_value = payload.name
-            assert name_value is not None
-            derived_slug = _build_topic_slug(name_value)
-            assert_slug_available(db, derived_slug, exclude_topic_id=topic.id)
-            payload.slug = derived_slug
+    elif payload.name is not None and payload.name != topic.name:
+        derived_slug = _build_topic_slug(payload.name)
+        assert_slug_available(db, derived_slug, exclude_topic_id=topic.id)
+        payload.slug = derived_slug
 
     if "parent_topic_id" in payload.model_fields_set:
         assert_topic_parent_valid(db, payload.parent_topic_id, exclude_topic_id=topic.id)
@@ -172,7 +176,7 @@ def update_topic(db: Session, topic: Topic, payload: TopicUpdate, *, commit: boo
 
 
 def restore_topic(db: Session, topic: Topic, restore_words: bool = False, *, commit: bool = True) -> Topic:
-    lock_language_transaction(db, 71002, learning_language(db))
+    _lock_topic_mutation(db, topic, with_words=restore_words)
     _assert_topic_parent_can_be_restored(db, topic)
     assert_active_topic_name_available(db, topic.name, exclude_topic_id=topic.id)
     if restore_words:
@@ -185,7 +189,8 @@ def restore_topic(db: Session, topic: Topic, restore_words: bool = False, *, com
 def _assert_topic_parent_can_be_restored(db: Session, topic: Topic) -> None:
     if topic.parent_topic_id is None:
         return
-    parent = db.get(Topic, topic.parent_topic_id)
+    parent = (db.get(Topic, topic.parent_topic_id, populate_existing=True)
+              if isinstance(db, Session) else db.get(Topic, topic.parent_topic_id))
     if parent is None or parent.deleted_at is not None:
         raise InvalidTopicParentError(
             "Cannot restore subtopic while its parent topic is deleted. Restore the parent first."
@@ -193,6 +198,6 @@ def _assert_topic_parent_can_be_restored(db: Session, topic: Topic) -> None:
 
 
 def delete_topic(db: Session, topic: Topic, *, delete_words: bool = False, commit: bool = True) -> Topic:
-    lock_language_transaction(db, 71002, learning_language(db))
+    _lock_topic_mutation(db, topic, with_words=True)
     assert_topic_has_no_active_children(db, topic.id)
     return soft_delete_topic(db, topic, delete_words=delete_words, commit=commit)

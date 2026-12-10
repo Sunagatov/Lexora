@@ -2,29 +2,34 @@ from __future__ import annotations
 
 import logging
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy.orm import Session
 
+from app.features.languages.catalog import learning_language
 from app.features.topics.api import (
     get_deleted_topics,
     get_topic_by_id_including_deleted,
     hard_delete_topics_by_ids,
     list_deleted_topics_for_purge,
+)
+from app.features.topics.api import (
     restore_topic as restore_deleted_topic,
 )
 from app.features.topics.model import Topic
-from app.features.words.api import assert_word_restore_allowed
-from app.features.words.model import Word
 from app.features.words.api import (
+    assert_word_restore_allowed,
     get_deleted_words,
     get_word_by_id_including_deleted,
     hard_delete_deleted_words,
     hard_delete_words_by_ids,
+    lock_word_identities,
     restore_word,
 )
-from app.shared.logging_utils import log_audit_event
+from app.features.words.model import Word
 from app.shared.config import settings
+from app.shared.logging_utils import log_audit_event
+from app.shared.transaction_locks import lock_language_transaction
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +55,7 @@ def list_deleted_topics_in_trash(db: Session) -> list[Topic]:
 
 
 def restore_word_from_trash(db: Session, word_id: int) -> Word:
+    lock_word_identities(db)
     word = get_word_by_id_including_deleted(db, word_id)
     if word is None or word.deleted_at is None:
         raise DeletedWordNotFoundError
@@ -85,7 +91,9 @@ def purge_trash(db: Session, force: bool = False) -> None:
     Otherwise deletes only items older than the configured retention period.
     """
     started_at = time.perf_counter()
-    now = datetime.now(timezone.utc)
+    lock_word_identities(db)
+    lock_language_transaction(db, 71002, learning_language(db))
+    now = datetime.now(UTC)
     cutoff = None if force else now - timedelta(days=settings.trash_retention_days)
     topics_to_purge = list_deleted_topics_for_purge(db, deleted_before=cutoff)
     purged_topic_ids = {t.id for t in topics_to_purge}

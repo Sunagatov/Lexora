@@ -66,6 +66,12 @@ ruff check .
 
 For narrow changes, prefer the directly related pytest file first.
 
+Topic and Trash lifecycle writes share the word writer lock, followed by the
+topic language lock where required. Refresh cached entities and relationships
+after locking, before checking names, parent availability or word ownership.
+The stale-lifecycle regressions exercise independent SQLite/PostgreSQL sessions
+and a PostgreSQL purge waiting for an in-flight restore.
+
 ## Logging
 
 - Default policy: keep routine successful requests at `DEBUG`, reserve `INFO` for meaningful business or control-plane receipts, use `WARNING` for degraded/recoverable conditions, and `ERROR` for unexpected request failures.
