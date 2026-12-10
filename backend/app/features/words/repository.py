@@ -308,10 +308,12 @@ def bulk_update_words(
     add_topic_ids: list[int] | None = None,
     remove_topic_ids: list[int] | None = None,
 ) -> int:
+    lock_word_identities(db)
     if add_topic_ids or remove_topic_ids:
         assert_topics_exist(db, [*(add_topic_ids or []), *(remove_topic_ids or [])])
     words = list(db.scalars(
-        select(Word).where(Word.id.in_(word_ids), Word.language == learning_language(db)).where(Word.deleted_at.is_(None))
+        select(Word).where(Word.id.in_(word_ids), Word.language == learning_language(db))
+        .where(Word.deleted_at.is_(None)).execution_options(populate_existing=True)
     ).all())
     if not words:
         return 0
