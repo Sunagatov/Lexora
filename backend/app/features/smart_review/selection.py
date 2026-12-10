@@ -5,11 +5,12 @@ from collections import defaultdict, deque
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func, select, union_all
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import lazyload, load_only, selectinload
 
 from app.features.languages.catalog import learning_language
 from app.features.preferences.schemas import WordMixPreferences
 from app.features.smart_review.model import StudyQueue, StudyQueueItem
+from app.features.topics.model import Topic
 from app.features.words.constants import PROGRESS_SOURCE_SMART_REVIEW
 from app.features.words.model import Word
 from app.features.words.progress import WordProgressEvent
@@ -31,7 +32,7 @@ def configured_candidates_stmt(db, preferences: WordMixPreferences):
 
 def pick_configured_words(db, preferences: WordMixPreferences) -> list[Word]:
     from sqlalchemy.sql.expression import func as sa_func
-    stmt = configured_candidates_stmt(db, preferences).options(selectinload(Word.topics)).order_by(sa_func.random())
+    stmt = configured_candidates_stmt(db, preferences).options(*_candidate_loaders()).order_by(sa_func.random())
     if not preferences.balance_topics:
         return list(db.scalars(stmt.limit(preferences.size)).all())
     # Round-robin topic buckets are a soft balance, so a small library can still fill a set.
@@ -158,12 +159,23 @@ def empty_topic_counts() -> dict[int, int]:
     return defaultdict(int)
 
 
+def _candidate_loaders():
+    # Selection needs identities, CEFR priority and topic buckets, not every
+    # candidate's definitions/notes/JSON content. Full details are loaded only
+    # for the selected queue by the response loader.
+    return (
+        load_only(Word.id, Word.cefr_level),
+        lazyload(Word.part_of_speech),
+        selectinload(Word.topics).load_only(Topic.id),
+    )
+
+
 def _list_smart_review_candidates(db, *, level: int, excluded_ids: set[int], needed: int = 50) -> list[Word]:
     from sqlalchemy.sql.expression import func as sa_func
     stmt = (
         select(Word)
         .where(Word.language == learning_language(db))
-        .options(selectinload(Word.topics))
+        .options(*_candidate_loaders())
         .where(Word.is_active.is_(True))
         .where(Word.deleted_at.is_(None))
         .order_by(sa_func.random())

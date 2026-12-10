@@ -4,7 +4,11 @@ This is a concise route summary based on inspected routers. Inspect router and s
 
 ## Auth And Protection
 
-- Public: `GET /health`, `GET /api/config/public`, `POST /auth/login`.
+- Public: `GET /health`, `GET /health/ready`, `GET /api/config/public`, `POST /auth/login`.
+- `/health` is process liveness. `/health/ready` checks the vocabulary table with
+  a separate read-only connection, a three-second connection timeout and a
+  two-second statement timeout. Unavailable storage/schema returns HTTP 503 with
+  a fixed status and no database details.
 - `GET /auth/session` validates the registered session and returns its CSRF token.
 - `POST /auth/logout` revokes the current cookie, then clears it. An existing
   cookie requires CSRF or a trusted browser Origin (also used by deferred logout).

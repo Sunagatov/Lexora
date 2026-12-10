@@ -42,6 +42,17 @@ uv pip compile pyproject.toml --extra dev --universal --python-version 3.12 --ge
 
 ## Local Checks
 
+`/health` is liveness; `/health/ready` verifies vocabulary storage without
+returning content or making writes. Production PostgreSQL readiness bounds
+connection establishment to three seconds and statements to two seconds.
+HTTP 5xx completion records use ERROR regardless of duration; successful slow
+requests retain WARNING and routine successful requests remain DEBUG.
+
+Word-page reads join scalar relationships to avoid two database round trips.
+Smart Review candidates load only identities, CEFR and topic IDs before choosing
+a queue; full content is loaded for selected words. Write/locking paths keep
+separate relationship loads so PostgreSQL row-lock semantics are preserved.
+
 ```bash
 python -m pytest
 ruff check .

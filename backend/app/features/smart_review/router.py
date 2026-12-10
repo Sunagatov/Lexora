@@ -32,7 +32,7 @@ def _load_queue(db: Session, queue_id: int) -> StudyQueue | None:
             word_loader.selectinload(Word.antonym_items),
             word_loader.selectinload(Word.collocation_items),
             word_loader.selectinload(Word.confusable_items),
-            word_loader.selectinload(Word.verb_form),
+            word_loader.joinedload(Word.verb_form),
         )
     )
 

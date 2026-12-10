@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from sqlalchemy import case, func, select
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import joinedload, selectinload
 
 from app.features.topics.model import Topic
 from app.features.words.model import (
@@ -15,11 +15,14 @@ from app.features.words.model import (
 from app.features.words.pinyin import SEPARATORS, TONES, pinyin_key
 
 
-def with_word_details(stmt):
+def with_word_details(stmt, *, join_scalars: bool = False):
+    # Mutating callers also use this loader with FOR UPDATE. Keep their scalar
+    # loads separate so PostgreSQL never tries to lock nullable joined rows.
+    scalar_loader = joinedload if join_scalars else selectinload
     return stmt.options(
-        selectinload(Word.part_of_speech),
+        scalar_loader(Word.part_of_speech),
         selectinload(Word.topics),
-        selectinload(Word.verb_form),
+        scalar_loader(Word.verb_form),
         selectinload(Word.translation_items),
         selectinload(Word.example_items),
         selectinload(Word.synonym_items),
@@ -104,7 +107,7 @@ def ordered_word_stmt(stmt, sort: str = "term-asc", then_sort: str | None = None
     }
     secondary = then_sort if then_sort is not None else ("cefr-asc" if sort.startswith("level-") else "none")
     order = [*orders[sort], *(orders[secondary] if secondary != "none" else [])]
-    return with_word_details(stmt).order_by(*order, func.lower(Word.term).asc(), Word.id.asc())
+    return with_word_details(stmt, join_scalars=True).order_by(*order, func.lower(Word.term).asc(), Word.id.asc())
 
 
 def apply_pos_filter(stmt, pos: str | list[str]):

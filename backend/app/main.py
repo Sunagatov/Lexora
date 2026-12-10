@@ -122,7 +122,9 @@ async def add_request_logging_context(request: Request, call_next):
             else "SERVER_ERROR"
         )
         level = logging.DEBUG
-        if duration_ms >= settings.log_slow_request_threshold_ms:
+        if status_code >= 500:
+            level = logging.ERROR
+        elif duration_ms >= settings.log_slow_request_threshold_ms:
             level = logging.WARNING
 
         access_logger.log(
