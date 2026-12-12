@@ -22,6 +22,12 @@ infra inventory, or cross-project operational decisions. Start with Vault's
 `AGENTS.md` and follow its routing docs instead of asking where production,
 secrets, monitoring, or server-state information lives.
 
+## AI coding principles
+
+Before writing or reviewing code, read and apply the
+[AI coding principles](docs/ai/coding-principles.md). Prefer the simplest correct
+solution and use judgement when a design guideline adds complexity.
+
 ## Hard Safety Rules
 
 - Do not change application behavior for documentation-only tasks.
