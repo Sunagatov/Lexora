@@ -1,8 +1,6 @@
 import {useEffect, useState, useSyncExternalStore} from 'react'
-import type {SortMode} from '@/features/topics/model/topicSort'
+import {SORT_OPTIONS, type SortMode} from '@/features/topics/model/topicSort'
 import {offlineStatus, subscribeOffline} from '@/features/offline/offline'
-
-const SORT_MODES: readonly SortMode[] = ['default', 'weakest', 'strongest', 'largest', 'az', 'za'] as const
 
 function loadUnknown(key: string): unknown {
   try {
@@ -21,9 +19,7 @@ export function sanitizeBoolean(raw: unknown, fallback: boolean): boolean {
 }
 
 export function sanitizeSortMode(raw: unknown, fallback: SortMode): SortMode {
-  return typeof raw === 'string' && SORT_MODES.includes(raw as SortMode)
-    ? (raw as SortMode)
-    : fallback
+  return SORT_OPTIONS.find(option => option.value === raw)?.value ?? fallback
 }
 
 export function sanitizeIdList(raw: unknown, limit = 5): number[] {

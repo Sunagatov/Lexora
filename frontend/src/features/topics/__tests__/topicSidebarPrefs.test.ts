@@ -23,6 +23,8 @@ describe('sanitizeSortMode', () => {
   })
 
   it('falls back for invalid sort modes', () => {
+    expect(sanitizeSortMode('toString', 'default')).toBe('default')
+    expect(sanitizeSortMode(['az'], 'weakest')).toBe('weakest')
     expect(sanitizeSortMode('broken', 'weakest')).toBe('weakest')
     expect(sanitizeSortMode(123, 'weakest')).toBe('weakest')
     expect(sanitizeSortMode(null, 'weakest')).toBe('weakest')

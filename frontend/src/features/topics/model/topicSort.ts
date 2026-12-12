@@ -1,6 +1,4 @@
-export type SortMode = 'default' | 'weakest' | 'strongest' | 'largest' | 'az' | 'za'
-
-export const SORT_LABELS: Record<SortMode, string> = {
+export const SORT_LABELS = {
   default: 'Default',
   weakest: 'Weakest first',
   strongest: 'Strongest first',
@@ -9,11 +7,9 @@ export const SORT_LABELS: Record<SortMode, string> = {
   za: 'Z → A',
 }
 
-export const SORT_OPTIONS: {value: SortMode; label: string}[] = [
-  {value: 'default', label: 'Default'},
-  {value: 'weakest', label: 'Weakest first'},
-  {value: 'strongest', label: 'Strongest first'},
-  {value: 'largest', label: 'Largest first'},
-  {value: 'az', label: 'A → Z'},
-  {value: 'za', label: 'Z → A'},
-]
+export type SortMode = keyof typeof SORT_LABELS
+
+export const SORT_OPTIONS = (Object.keys(SORT_LABELS) as SortMode[]).map(value => ({
+  value,
+  label: SORT_LABELS[value],
+}))
