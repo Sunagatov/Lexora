@@ -1,0 +1,14 @@
+.daily-practice { max-width: 38rem; margin: 1rem auto; padding: 0 12px; color: var(--text); }
+.daily-practice > p { color: var(--text-2); margin: .65rem 0 1.2rem; line-height: 1.5; }
+.practice-panel .stats-entry-pagination, .practice-modes, .practice-answer { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.practice-panel .stats-entry-pagination { justify-content: space-between; }
+.practice-modes { margin-top: .75rem; }
+.practice-modes button { flex: 1; min-height: 40px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--text-2); cursor: pointer; }
+.practice-modes button[aria-pressed=true] { background: var(--text); color: var(--surface); }
+.practice-modes button:disabled { cursor: default; opacity: .5; }
+.practice-panel .mix-card { height: auto; min-height: 14rem; justify-content: center; overflow-wrap: anywhere; gap: 12px; padding: 1.2rem; }
+.practice-panel .mix-audio > span { position: static; white-space: normal; }
+.practice-answer input { width: 100%; padding: .75rem; min-width: 0; font: inherit; font-size: 1rem; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 10px; }
+.practice-answer p { line-height: 1.5; }
+.practice-panel small { color: var(--text-2); font-size: .85rem; }
+.practice-panel button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }

@@ -1,3 +1,4 @@
+import {setVoice} from '@/features/words/model/voice'
 import {languageProfile} from '@/features/languages/api'
 import {FavoriteButton} from './FavoriteButton'
 import {usePreferences} from '@/features/preferences/api'
@@ -47,7 +48,7 @@ export function WordTable({words, wordList, pendingWordId, pendingWordIds, fromT
   function speak(id: number, term: string) {
     window.speechSynthesis.cancel()
     const u = new SpeechSynthesisUtterance(term)
-    u.lang = languageProfile().locale
+    setVoice(u, languageProfile().locale)
     u.rate = 0.92
     u.onstart = () => setSpeakingId(id)
     u.onend = () => setSpeakingId(null)

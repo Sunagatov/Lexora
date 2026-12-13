@@ -298,3 +298,16 @@ def test_recall_scopes_history_and_due_words_and_acknowledges_purged_ids(db):
     db.commit()
     assert submit(db, spanish_recall) == {"accepted_ids": [], "discarded_ids": [spanish_recall["id"]]}
     assert get_recall_attempts(db) == {"attempts": []}
+
+
+def test_due_misses_precede_older_due_successes_without_changing_ratings(db):
+    now = datetime.now(UTC)
+    success = translated_word("older success", knowledge_level=4)
+    missed = translated_word("missed yesterday", knowledge_level=3)
+    db.add_all([success, missed])
+    db.commit()
+    submit(db, attempt(success, now - timedelta(days=30), recalled=True),
+           attempt(missed, now - timedelta(hours=25), recalled=False))
+    assert [(word.term, word.knowledge_level) for word in get_recall_due(db)] == [
+        ("missed yesterday", 3), ("older success", 4),
+    ]

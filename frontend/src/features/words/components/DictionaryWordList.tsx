@@ -1,3 +1,4 @@
+import {setVoice} from '@/features/words/model/voice'
 import {useEffect, useState} from 'react'
 import type {CSSProperties} from 'react'
 import {Link} from 'react-router-dom'
@@ -66,7 +67,7 @@ function DictionaryRow({word, wordList, fromTopicSlug, reviewMode = false, expan
     if (!('speechSynthesis' in window)) return
     window.speechSynthesis.cancel()
     const utterance = new SpeechSynthesisUtterance(word.term)
-    utterance.lang = languageProfile(word.language).locale
+    setVoice(utterance, languageProfile(word.language).locale)
     utterance.rate = 0.92
     utterance.onstart = () => setIsSpeaking(true)
     utterance.onend = utterance.onerror = () => setIsSpeaking(false)

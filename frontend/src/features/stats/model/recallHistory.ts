@@ -1,3 +1,4 @@
+import {review} from './scheduling'
 import {appendRecallOutcome, deleteOfflineValue, mutateOfflineValue, mutateRecallHistoryForCatalog, readOfflineValue, readRecallUploadState, readReplica, RECALL_HISTORY_KEY} from '@/features/offline/storage'
 import {networkRequest} from '@/shared/api/http'
 import {ApiError} from '@/shared/api/apiError'
@@ -5,7 +6,6 @@ import {CSRF_TOKEN_STORAGE_KEY} from '@/shared/auth/storage'
 import type {Word} from '@/features/words/types/wordTypes'
 
 const DAY_MS = 24 * 60 * 60 * 1000
-const DELAYS = [1, 3, 7, 14, 30]
 const ENDPOINT = '/api/stats/learning/recall'
 const PRACTICE_ENDPOINT = '/api/stats/learning/offline-practice'
 const RECALL_ID_CONFLICT = 'A recall attempt conflicts with one on the server.'
@@ -362,8 +362,8 @@ export async function loadRecallHistory(language: string, translationLanguage: s
 function schedule(history: RecallAttempt[], language: string, translationLanguage: string, through = Date.now()) {
   const attempts = history.filter(item => item.language === language && item.translationLanguage === translationLanguage
     && !item.syncError && Date.parse(item.occurredAt) <= through)
-    .sort((a, b) => Date.parse(a.occurredAt) - Date.parse(b.occurredAt) || (a.id ?? '').localeCompare(b.id ?? ''))
-  const words = new Map<number, {dueAt: number; successes: number; lastAt: number}>()
+    .sort((a, b) => Date.parse(a.occurredAt) - Date.parse(b.occurredAt) || subMillisecondDigits(a.occurredAt).localeCompare(subMillisecondDigits(b.occurredAt)) || (a.id ?? '').localeCompare(b.id ?? ''))
+  const words = new Map<number, ReturnType<typeof review>>()
   let recalled = 0, delayed = 0, delayedRecalled = 0, scheduled = 0, scheduledRecalled = 0
   for (const attempt of attempts) {
     const now = Date.parse(attempt.occurredAt)
@@ -376,10 +376,8 @@ function schedule(history: RecallAttempt[], language: string, translationLanguag
       scheduled++
       scheduledRecalled += Number(attempt.recalled)
     }
-    const successes = attempt.recalled ? (previous?.successes ?? 0) + 1 : 0
-    const delay = DELAYS[Math.max(0, Math.min(successes, DELAYS.length) - 1)]
     recalled += Number(attempt.recalled)
-    words.set(attempt.wordId, {successes, dueAt: now + delay * DAY_MS, lastAt: now})
+    words.set(attempt.wordId, review(previous, now, attempt.recalled))
   }
   return {words, attempts: attempts.length, recalled, delayed, delayedRecalled, scheduled, scheduledRecalled}
 }
@@ -421,12 +419,12 @@ export async function loadDueRecallWords(language: string, translationLanguage: 
   const {words: dates} = schedule(currentHistory, language, translationLanguage, now)
   const candidates = (replica?.words ?? []).filter(word => (word.language ?? 'en') === language &&
     !word.deleted_at && word.is_active && word.knowledge_level !== 5).map(word => ({
-    word, dueAt: dates.get(word.id)?.dueAt,
+    word, dueAt: dates.get(word.id)?.dueAt, missed: dates.get(word.id)?.missed ?? false,
     translation: word.translation_groups?.[translationLanguage] ?? (translationLanguage === 'ru' ? word.translation_entries : []),
   })).filter(({word, dueAt, translation}) => translation.length > 0 &&
     (dueAt !== undefined ? dueAt <= now : word.knowledge_level === null || word.knowledge_level === 1))
-  candidates.sort((a, b) => (a.dueAt ?? Infinity) - (b.dueAt ?? Infinity) ||
-    a.word.term.localeCompare(b.word.term) || a.word.id - b.word.id)
+  candidates.sort((a, b) => Number(b.missed) - Number(a.missed) || (a.dueAt ?? Infinity) - (b.dueAt ?? Infinity) ||
+    (a.dueAt === undefined ? a.word.term.localeCompare(b.word.term) : 0) || a.word.id - b.word.id)
   const cursor = replica?.cursor
   const point = cursor?.version === 2 ? cursor.read_through ?? cursor : undefined
   const recallCheckpoint = point && cursor && cursor.epoch === catalogEpoch

@@ -1,3 +1,4 @@
+import {setVoice} from '@/features/words/model/voice'
 import {languageProfile} from '@/features/languages/api'
 import {useEffect, useState} from 'react'
 import {useNavigate, useLocation, useBlocker} from 'react-router-dom'
@@ -80,7 +81,7 @@ export function WordPage() {
     window.speechSynthesis.cancel()
 
     const utterance = new SpeechSynthesisUtterance(word.term)
-    utterance.lang = languageProfile(word.language).locale
+    setVoice(utterance, languageProfile(word.language).locale)
     utterance.rate = 0.92
     utterance.onstart = () => setIsSpeaking(true)
     utterance.onend = () => setIsSpeaking(false)

@@ -1,8 +1,8 @@
-import {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react'
+import {useLayoutEffect, useMemo, useRef, useState} from 'react'
 import type {CSSProperties} from 'react'
 import {Link} from 'react-router-dom'
 import type {StudyQueue, StudyQueueItem} from '../types/studyQueueTypes'
-import type {Word} from '@/features/words/types/wordTypes'
+import {PronounceButton} from '@/features/words/components/PronounceButton'
 import {languageProfile, languagePreferences} from '@/features/languages/api'
 import {LEVEL_LABELS} from '@/features/words/model/wordDomain'
 import {EasyPronunciation} from '@/features/words/components/EasyPronunciation'
@@ -20,57 +20,6 @@ const ACTIONS = [
   {value: 'skip', label: 'Skip', arrow: '↓', className: 'skip'},
   {value: 4, label: 'Strong', arrow: '→', className: 'strong'},
 ] as const
-
-function PronounceButton({word}: {word: Word}) {
-  const audio = useRef<HTMLAudioElement | null>(null)
-  const [error, setError] = useState(false)
-  useEffect(() => () => {
-    audio.current?.pause()
-    audio.current = null
-    window.speechSynthesis?.cancel()
-  }, [])
-  function speak() {
-    if (!window.speechSynthesis || typeof SpeechSynthesisUtterance === 'undefined') {
-      setError(true)
-      return
-    }
-    const utterance = new SpeechSynthesisUtterance(word.term)
-    utterance.lang = languageProfile(word.language).locale
-    utterance.rate = .92
-    utterance.onerror = (event) => {
-      if (event.error !== 'interrupted' && event.error !== 'canceled') setError(true)
-    }
-    window.speechSynthesis.speak(utterance)
-  }
-  function play() {
-    setError(false)
-    audio.current?.pause()
-    audio.current = null
-    window.speechSynthesis?.cancel()
-    if (!word.pronunciation_audio_url || !navigator.onLine) {
-      speak()
-      return
-    }
-    const recording = new Audio(word.pronunciation_audio_url)
-    audio.current = recording
-    const fallBack = () => {
-      if (audio.current !== recording) return
-      audio.current = null
-      recording.pause()
-      speak()
-    }
-    recording.addEventListener('error', fallBack, {once: true})
-    void recording.play().catch(fallBack)
-  }
-  return <div className="mix-audio">
-    <button type="button" onClick={play} aria-label={`Pronounce ${word.term}`}>
-      <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
-        <path d="M4 9h4l5-5v16l-5-5H4zM16 8a6 6 0 0 1 0 8M19 5a10 10 0 0 1 0 14" />
-      </svg>
-    </button>
-    {error && <span role="status">Audio unavailable</span>}
-  </div>
-}
 
 function SwipeCard({item, navigation, onAction, disabled}: {
   item: StudyQueueItem

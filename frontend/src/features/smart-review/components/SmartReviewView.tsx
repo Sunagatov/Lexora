@@ -1,3 +1,4 @@
+import {DailyPractice} from '@/features/stats/components/DailyPractice'
 function SmartReviewSkeleton() {
   return (
     <>
@@ -88,10 +89,15 @@ export function SmartReviewView({queue, isLoading, topics = []}: Props) {
     }
   }
 
+  const [practicing, setPracticing] = useState(false)
+  if (practicing) return <DailyPractice onClose={() => setPracticing(false)} />
+  const practice = 'indexedDB' in window && <button className="btn btn-ghost" type="button"
+    onClick={() => setPracticing(true)}>Daily practice</button>
   if (isLoading) return <SmartReviewSkeleton />
   if (!queue) {
     return (
       <div className="main-inner">
+        {practice}
         <EmptyState
           icon="✨"
           title="Daily Word Mix unavailable"
@@ -110,7 +116,7 @@ export function SmartReviewView({queue, isLoading, topics = []}: Props) {
 
   return (
     <div className="study-topic-panel">
-      {view === 'swipe' && <div className="mix-view-bar"><h1>Daily Word Mix</h1></div>}
+      {view === 'swipe' && <div className="mix-view-bar"><h1>Daily Word Mix</h1>{practice}</div>}
       {view === 'swipe' ? <SwipeReview key={`${languagePreferences().language}:${queue.id}:${queue.generated_at}`} queue={queue} onBackToList={() => selectView('list')} /> : <>
       {failedLevel && <div role="alert" className="wp-save-error">
         Failed to save word level. Please try again.
@@ -127,10 +133,10 @@ export function SmartReviewView({queue, isLoading, topics = []}: Props) {
             {label: 'All words', onClick: () => navigate(routes.home)},
             {label: 'Daily Word Mix', isActive: true},
           ]} />}
-          collectionAction={<button type="button" className="btn btn-ghost toolbar-mix-refresh" onClick={() => refresh()} disabled={isRefreshing || settingsSaving} aria-label="New set" aria-busy={isRefreshing}
+          collectionAction={<>{practice}<button type="button" className="btn btn-ghost toolbar-mix-refresh" onClick={() => refresh()} disabled={isRefreshing || settingsSaving} aria-label="New set" aria-busy={isRefreshing}
             title={settingsSaving ? 'Waiting for settings to finish saving' : 'Create a new word mix'}>
             <span aria-hidden="true">↻</span> {isRefreshing ? 'Creating…' : 'New set'}
-          </button>}
+          </button></>}
           progressLabel="Daily Word Mix knowledge"
           wordSearch={filter.wordSearch} setWordSearch={filter.setWordSearch}
           sortBy={filter.sortBy} setSortBy={filter.setSortBy}

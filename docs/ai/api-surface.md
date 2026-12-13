@@ -228,9 +228,15 @@ after successful online verification and ends when a session rejection is observ
   New timestamps more than five minutes ahead are rejected and due practice ignores
   future timestamps while the server clock catches up.
 - `GET /api/stats/learning/recall/due` returns up to ten active, translated, non-Parked cards.
-  It prioritizes due attempts before new Weak or unrated cards. Successive correct answers
-  schedule 1, 3, 7, 14 and 30 day gaps. A missed answer resets the gap to one day.
-  The API is retained, but the main study UI no longer offers the Due Recall shortcut.
+  Daily practice in Daily Word Mix uses this route online or the saved library and local
+  attempts when available. Within each learning and translation language pair, replay
+  chronological outcomes with FSRS-6 defaults (90% retention, Good/Again, no fuzz or
+  learning steps). Missed cards that are due take precedence, then other due cards,
+  then new Weak or unrated cards. The minimum gap is one day. The next review time
+  derives from history. Replaying it never rewrites a knowledge level or prior event.
+  Recall, typed English sentence gaps and listening all require explicit self-assessment.
+  English gaps require a whole term in an example. Listening uses the recording if
+  available and falls back to device speech. The user can switch modes before reveal.
 
 ## Auth
 

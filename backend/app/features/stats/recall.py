@@ -26,12 +26,12 @@ from app.features.languages.catalog import (
 from app.features.offline.cursor import read_catalog_cursor
 from app.features.smart_review.selection import recent_mix_reviews
 from app.features.stats.recall_model import RecallAttempt
+from app.features.stats.scheduling import Memory, review
 from app.features.words.api import with_word_details
 from app.features.words.model import Word, WordTranslation
 from app.features.words.schemas import WordResponse
 
 PRACTICE_SIZE = 10
-RECALL_INTERVALS = (1, 3, 7, 14, 30)
 MAX_RECALL_CLOCK_SKEW = timedelta(minutes=5)
 
 
@@ -207,7 +207,7 @@ def get_due_recall_words(db: Session) -> list[WordResponse]:
         RecallAttempt.translation_language == target,
         RecallAttempt.occurred_at <= now,
     )
-    last_by_word: dict[int, tuple[int, datetime]] = {}
+    last_by_word: dict[int, Memory] = {}
     rows = db.execute(
         select(RecallAttempt.word_id, RecallAttempt.recalled, RecallAttempt.occurred_at)
         .join(Word, Word.id == RecallAttempt.word_id)
@@ -215,15 +215,13 @@ def get_due_recall_words(db: Session) -> list[WordResponse]:
         .order_by(RecallAttempt.occurred_at, RecallAttempt.id)
     )
     for word_id, recalled, occurred_at in rows:
-        previous = last_by_word.get(word_id)
-        consecutive = 0
-        if recalled:
-            consecutive = (previous[0] if previous else 0) + 1
-        interval = RECALL_INTERVALS[min(max(consecutive - 1, 0), len(RECALL_INTERVALS) - 1)]
-        last_by_word[word_id] = (consecutive, _as_utc(occurred_at) + timedelta(days=interval))
+        last_by_word[word_id] = review(last_by_word.get(word_id), _as_utc(occurred_at), recalled)
 
-    overdue = sorted((due_at, word_id) for word_id, (_, due_at) in last_by_word.items() if due_at <= now)
-    word_ids = [word_id for _, word_id in overdue[:PRACTICE_SIZE]]
+    overdue = sorted(
+        (not memory.missed, memory.due_at, word_id)
+        for word_id, memory in last_by_word.items() if memory.due_at <= now
+    )
+    word_ids = [word_id for _, _, word_id in overdue[:PRACTICE_SIZE]]
     remaining = PRACTICE_SIZE - len(word_ids)
     if remaining:
         has_recall = select(RecallAttempt.id).where(RecallAttempt.word_id == Word.id, *recall_scope).exists()

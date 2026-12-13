@@ -61,3 +61,36 @@ it('sets up at most ten answerable words', () => {
   expect(screen.getByRole('status').textContent).toBe('Word 1 of 10')
   expect(screen.getByRole('heading', {name: 'train'})).toBeTruthy()
 })
+
+it('masks every whole occurrence without leaking translations and checks a typed answer', async () => {
+  const card = {...words[0], example_entries: ['EN: Train travel is easier by train than by car.\nRU: Поезд.'],
+    synonym_entries: ['rail service'], confusable_entries: [{value: 'tram', explanation: 'Usually runs in streets.'}]}
+  const save = vi.fn().mockResolvedValue(undefined)
+  render(<RecallPractice words={[card]} onClose={vi.fn()} recordOutcome={save} />)
+  fireEvent.click(screen.getByRole('button', {name: 'Context'}))
+  expect(screen.getByText('_____ travel is easier by _____ than by car.')).toBeTruthy()
+  expect(screen.queryByText(/Поезд|rail service|tram/)).toBeNull()
+  expect(screen.queryByRole('button', {name: /Pronounce/})).toBeNull()
+  const guess = screen.getByRole('textbox')
+  fireEvent.change(guess, {target: {value: ' TRAIN '}})
+  fireEvent.submit(guess.closest('form')!)
+  expect(screen.getByText('Exact match')).toBeTruthy()
+  expect(screen.getByText(/rail service/)).toBeTruthy()
+  expect(screen.getByText(/Usually runs in streets/)).toBeTruthy()
+  expect(save).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', {name: 'Recalled'}))
+  await screen.findByText('1 of 1 recalled')
+  expect(save).toHaveBeenCalledOnce()
+})
+
+it('avoids partial matches and supports listening without revealing the term in the play label', () => {
+  const card = {...words[0], example_entries: ['EN: The trainer left.']}
+  render(<RecallPractice words={[card]} onClose={vi.fn()} recordOutcome={vi.fn()} />)
+  expect(screen.getByRole('button', {name: 'Context'}).hasAttribute('disabled')).toBe(true)
+  fireEvent.click(screen.getByRole('button', {name: 'Listen'}))
+  expect(screen.queryByText('train')).toBeNull()
+  fireEvent.click(screen.getByRole('button', {name: 'Play word'}))
+  expect(screen.getByText('Audio unavailable')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', {name: 'Recall'}))
+  expect(screen.getByText('train')).toBeTruthy()
+})
