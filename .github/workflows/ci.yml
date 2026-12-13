@@ -1,0 +1,54 @@
+name: Pull request checks
+
+on:
+  pull_request:
+    branches: [development]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - name: Keep local settings out of Git
+        run: |
+          if git ls-files --error-unmatch -- .env >/dev/null 2>&1; then
+            echo "::error::Keep .env local and use .env.example for shared defaults."
+            exit 1
+          fi
+          test -f .env.example
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: backend/requirements-dev.lock
+      - name: Install dependencies and run API tests
+        working-directory: backend
+        run: |
+          python -m pip install --require-hashes -r requirements-dev.lock
+          python -m pytest -q
+
+  frontend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Lint, test and build the client
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run lint
+          npm test -- --maxWorkers=2
+          npm run build
