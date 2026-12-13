@@ -3,3 +3,6 @@ dist/
 ios/
 *.tsbuildinfo
 .DS_Store
+.vitest-localstorage*
+.env
+.env.*

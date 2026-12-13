@@ -8,6 +8,8 @@ A personal multilingual vocabulary library for collecting words and phrases, pra
   </a>
 </p>
 
+[Open Lexora](https://lexora.zuf.uk/) · Owner sign-in required.
+
 ## Learn across languages
 
 Keep separate words, topics, favourites and learning progress for **English,
@@ -83,13 +85,3 @@ npm run build
 Start with [AGENTS.md](AGENTS.md) and the [request routing guide](docs/ai/request-routing-guide.md)
 when using an AI coding assistant. Source and local-development documentation
 belong here; private production operations belong in Vault.
-
-## ☕ Support the project
-
-If this project helps you learn or build, you can support its development.
-
-<p>
-  <a href="https://buymeacoffee.com/lucky_1uck">
-    <img src="https://img.shields.io/badge/Support_the_project-FFDD00?style=for-the-badge&amp;logo=buymeacoffee&amp;logoColor=black" alt="Support the project" width="260" height="40">
-  </a>
-</p>
