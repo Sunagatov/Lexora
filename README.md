@@ -49,8 +49,8 @@ and configure local authentication/database values before starting that stack.
 Its published ports are `5432` for PostgreSQL, `8000` for the API and `5173` for
 the frontend. Fresh databases need the Alembic migrations in the backend setup.
 
-For direct development, install Python 3.12+ and Node.js 24.15.0 or later in the 24.x line with npm to match CI. The Docker build uses Node.js 26. See the [frontend guide](frontend/README.md) for all supported versions.
-Follow the module instructions:
+For direct development, use Python 3.12 and Node.js 24.15.0 or later in the
+24.x line to match CI. The Docker build uses Node.js 26.
 
 - [Backend setup and database migrations](backend/README.md).
 - [Frontend setup and offline testing](frontend/README.md).
@@ -85,5 +85,4 @@ npm run build
 ## Contributing
 
 Start with [AGENTS.md](AGENTS.md) and the [request routing guide](docs/ai/request-routing-guide.md)
-when using an AI coding assistant. Source and local-development documentation
-belong here; private production operations belong in Vault.
+when using an AI coding assistant. For setup changes, update the relevant module guide alongside the code.

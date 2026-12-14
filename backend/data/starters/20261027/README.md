@@ -15,7 +15,7 @@ The JSONL contract and reviewed-plan importer are documented in
 [`docs/ai/starter-libraries.md`](../../../../docs/ai/starter-libraries.md).
 `manifest.json` records file hashes, counts and review coverage. Import the eight
 language JSONL files together, using a read-only preview, restored-backup rehearsal
-and explicit matching plan hash. Production operations belong in Vault. Publishing
+and explicit matching plan hash. Publishing
 these files alone does not install vocabulary or modify a database.
 
 The positions `s001`–`s500` provide stable import identities within each language.

@@ -1,6 +1,9 @@
-# Schema Redesign — New Database Design
+# Database redesign · Original proposal
 
-This directory contains the complete specification for the Lexora database redesign. Each file describes one table: its columns, types, constraints, indexes, relationships, and design rationale.
+This proposal documents the initial redesign and its English and Russian
+examples. Lexora now supports nine study languages. For the current database
+structure, follow the [Alembic migrations](../../../backend/alembic/versions/)
+and [backend setup](../../../backend/README.md).
 
 ## Design Goals
 

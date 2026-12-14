@@ -136,8 +136,7 @@ The SDK loads separately after startup and collects error types/script locations
 Core Web Vitals and numeric outcomes for failed or slow requests. It does not
 collect error message text, request URLs, headers, bodies, form values, user IDs
 or session IDs. Each page has a 60-signal/minute limit; telemetry failures do
-not change application requests. Server routing, ingestion limits and dashboard
-configuration belong to Vault.
+not change application requests. Leave the URL unset to keep telemetry disabled in local builds.
 
 ## Compact dictionary cards
 

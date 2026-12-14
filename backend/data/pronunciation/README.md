@@ -40,13 +40,17 @@ approval remains false. Reviewed manifests also require explicit operator review
 held hints are null, with their reasons in the JSONL. These are useful learner
 approximations, not a linguistically certified dataset.
 
-## Source folders
+## Pronunciation datasets
 
-- [Spanish](https://drive.google.com/drive/folders/1-f2YkLNc9hcKAvsc-tJ3GRp8spwkJ8U2)
-- [Mandarin](https://drive.google.com/drive/folders/1jP991uEGvI5g8QdAXXgEcuLTW7QBGDhX)
-- [Tatar](https://drive.google.com/drive/folders/1wyxsiaelEFn84Pem2XQkjobwPH1nemFa)
-- [Turkish](https://drive.google.com/drive/folders/1Ymzeibsya85Q_qq7wc4savOMsGNY5G4A)
-- [Arabic](https://drive.google.com/drive/folders/1QNa8fQ8NXemI5BGoxOKfN-nxxXTBzZuV)
+The language folders include the reviewed hints and supporting records.
+
+- [Spanish](es-20261028/)
+- [Mandarin](zh-20261028/)
+- [Tatar](tt-20261028/)
+- [Turkish](tr-20261028/)
+- [Arabic](ar-20261028/)
+
+See [completed starter coverage](completed-20261028/) for the combined set.
 
 ## References consulted
 
@@ -75,7 +79,6 @@ vocabulary corpus. External dictionary snapshots remain outside this repository.
 
 For import/recovery contracts see
 [`docs/ai/easy-pronunciation.md`](../../../docs/ai/easy-pronunciation.md).
-Runtime backup locations and operation results belong in Vault.
 
 ## Completed starter coverage
 
