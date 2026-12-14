@@ -14,13 +14,13 @@ from app.features.words.constants import PROGRESS_SOURCE_JSON_IMPORT
 from app.shared.auth import CSRF_HEADER_NAME
 
 from app.shared.text import normalize_term
-from app.scripts.split_large_topics_io import fetch_json, login, write_json
+from app.scripts.split_large_topics_io import ARTIFACT_ROOT, fetch_json, login, write_json
 
 JsonDict: TypeAlias = dict[str, Any]
 JsonList: TypeAlias = list[JsonDict]
 
 PROD_URL = "https://lexora.zuf.uk"
-ARTIFACT_DIR = Path("backend/.artifacts/animals-refinement")
+ARTIFACT_DIR = ARTIFACT_ROOT / "animals-refinement"
 
 ALLOWED_SUBTOPICS: list[tuple[str, str]] = [
     ("Pets", "Domestic animals people commonly keep at home."),

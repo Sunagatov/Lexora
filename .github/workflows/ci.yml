@@ -24,6 +24,10 @@ jobs:
             exit 1
           fi
           test -f .env.example
+          if git ls-files -- ':(glob)**/.artifacts/**' | grep .; then
+            echo "::error::Keep local exports and backups out of Git."
+            exit 1
+          fi
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'

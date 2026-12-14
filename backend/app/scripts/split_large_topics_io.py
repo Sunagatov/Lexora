@@ -9,6 +9,8 @@ import httpx
 
 from app.shared.auth import CSRF_HEADER_NAME
 
+ARTIFACT_ROOT = Path(__file__).resolve().parents[2] / ".artifacts"
+
 
 def slugify(value: str) -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", value.casefold()).strip("-")

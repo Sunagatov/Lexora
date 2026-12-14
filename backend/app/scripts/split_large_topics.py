@@ -10,6 +10,7 @@ from typing import Any
 import httpx
 
 from app.scripts.split_large_topics_io import (
+    ARTIFACT_ROOT,
     audit_topics,
     build_payload,
     build_topic_operations,
@@ -33,7 +34,7 @@ def main() -> None:
     parser.add_argument("--prod-url", default="https://lexora.zuf.uk")
     parser.add_argument("--max-new-topics", type=int, default=10, help="Maximum number of candidate subtopics per topic")
     parser.add_argument("--page-size", type=int, default=100, help="Reserved for future pagination compatibility")
-    parser.add_argument("--artifacts-dir", default="backend/.artifacts/ai-curation/topic-splits")
+    parser.add_argument("--artifacts-dir", default=str(ARTIFACT_ROOT / "ai-curation" / "topic-splits"))
     parser.add_argument(
         "--skip-topic-id",
         action="append",

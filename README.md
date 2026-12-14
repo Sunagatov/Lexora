@@ -2,6 +2,8 @@
 
 A personal multilingual vocabulary library for collecting words and phrases, practising them and tracking what you know.
 
+[Changelog](CHANGELOG.md)
+
 <p>
   <a href="https://buymeacoffee.com/lucky_1uck">
     <img src="https://img.shields.io/badge/Support_the_project-FFDD00?style=for-the-badge&amp;logo=buymeacoffee&amp;logoColor=black" alt="Support the project" width="260" height="40">
@@ -47,7 +49,7 @@ and configure local authentication/database values before starting that stack.
 Its published ports are `5432` for PostgreSQL, `8000` for the API and `5173` for
 the frontend. Fresh databases need the Alembic migrations in the backend setup.
 
-For direct development, install Python 3.12+ and Node.js 20 or 22 with npm.
+For direct development, install Python 3.12+ and Node.js 24.15.0 or later in the 24.x line with npm to match CI. The Docker build uses Node.js 26. See the [frontend guide](frontend/README.md) for all supported versions.
 Follow the module instructions:
 
 - [Backend setup and database migrations](backend/README.md).

@@ -74,7 +74,7 @@ vocabulary corpus. External dictionary snapshots remain outside this repository.
   alongside [MSA stress guidance](https://modern-standard-arabic.net/en/ee_chapters/6-stress/).
 
 For import/recovery contracts see
-[`docs/ai/easy-pronunciation.md`](../../../../docs/ai/easy-pronunciation.md).
+[`docs/ai/easy-pronunciation.md`](../../../docs/ai/easy-pronunciation.md).
 Runtime backup locations and operation results belong in Vault.
 
 ## Completed starter coverage
