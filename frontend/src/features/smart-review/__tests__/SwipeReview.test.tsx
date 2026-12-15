@@ -88,6 +88,9 @@ describe('swipe review', () => {
       const event = new Event(type, {bubbles: true})
       Object.assign(event, {pointerType:'touch',pointerId:1,isPrimary:true,clientX:x,clientY:y})
       fireEvent(surface, event)
+      if (type === 'pointermove' && action === 4) {
+        await waitFor(() => expect(card.querySelector('.mix-swipe-preview')?.textContent).toBe('→ Strong'))
+      }
     }
     await screen.findByRole('heading', {name:'adapt'})
     if (action === 'skip') { expect(update).not.toHaveBeenCalled(); expect(complete).not.toHaveBeenCalled() }

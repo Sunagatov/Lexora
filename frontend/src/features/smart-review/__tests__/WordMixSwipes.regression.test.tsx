@@ -1,7 +1,7 @@
-import {act, fireEvent, render, waitFor} from '@testing-library/react'
+import {act, fireEvent, render, screen, waitFor} from '@testing-library/react'
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
 import {MemoryRouter} from 'react-router-dom'
-import {expect, it, vi} from 'vitest'
+import {afterEach, expect, it, vi} from 'vitest'
 import {SmartReviewView} from '../components/SmartReviewView'
 import {useSmartReview} from '../hooks/useSmartReview'
 import {useWordUpdate} from '@/features/words/hooks/useWordUpdate'
@@ -11,7 +11,10 @@ vi.mock('../hooks/useSmartReview')
 vi.mock('@/features/words/hooks/useWordUpdate')
 vi.mock('@/shared/hooks/useIsMobile', () => ({useIsMobile: () => true}))
 
+afterEach(() => vi.unstubAllGlobals())
+
 it.each([1, 4])('completes a Daily Mix item after a Strong swipe from level %s', async knowledge_level => {
+  vi.stubGlobal('indexedDB', {})
   const completeItem = vi.fn()
   const updateLevelAsync = vi.fn().mockResolvedValue({})
   vi.mocked(useSmartReview).mockReturnValue({completeItem, refresh: vi.fn(), isRefreshing: false} as never)
@@ -26,6 +29,8 @@ it.each([1, 4])('completes a Daily Mix item after a Strong swipe from level %s',
   render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/smart-review']}>
     <SmartReviewView queue={queue} isLoading={false} />
   </MemoryRouter></QueryClientProvider>)
+  expect(screen.getByRole('button', {name: 'New set'})).toBeTruthy()
+  expect(screen.queryByRole('button', {name: 'Daily practice'})).toBeNull()
   const card = document.querySelector('article')!
   card.setPointerCapture = vi.fn()
   await act(async () => {

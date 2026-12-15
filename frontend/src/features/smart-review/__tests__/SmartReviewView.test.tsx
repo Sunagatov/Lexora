@@ -13,6 +13,9 @@ import {DEFAULT_PREFERENCES} from '@/features/preferences/api'
 vi.mock('@/features/smart-review/hooks/useSmartReview')
 vi.mock('@/features/words/hooks/useWordUpdate')
 vi.mock('@/features/words/hooks/useWordFilter')
+vi.mock('@/features/stats/components/DailyPractice', () => ({
+  DailyPractice: ({onClose}: {onClose: () => void}) => <button onClick={onClose}>End practice</button>,
+}))
 vi.mock('@/features/smart-review/components/SwipeReview', () => ({
   SwipeReview: ({onBackToList}: {onBackToList: () => void}) => (
     <section aria-label="Swipe word mix"><button onClick={onBackToList}>Back to word mix</button></section>
@@ -141,6 +144,28 @@ describe('SmartReviewView', () => {
       pageEnd: 1,
       resetFilters: vi.fn(),
     } as never)
+  })
+
+  it('opens Daily practice from settings even without a queue and remembers it after ending a session', () => {
+    vi.stubGlobal('indexedDB', {})
+    try {
+      const account = render(<AccountWordMix preferences={DEFAULT_PREFERENCES.word_mix} />)
+      const practice = screen.getByRole('button', {name: 'Daily practice'})
+      fireEvent.click(practice)
+      expect(practice.getAttribute('aria-pressed')).toBe('true')
+      account.unmount()
+
+      const review = render(<SmartReviewView queue={null} isLoading />, {wrapper: MemoryRouter})
+      fireEvent.click(screen.getByRole('button', {name: 'End practice'}))
+      review.rerender(<SmartReviewView queue={makeQueue(makeWord(11, 'run'))} isLoading={false} />)
+      expect(screen.getByRole('button', {name: 'review first'})).toBeTruthy()
+      review.unmount()
+      render(<SmartReviewView queue={null} isLoading={false} />, {wrapper: MemoryRouter})
+      expect(screen.getByRole('button', {name: 'End practice'})).toBeTruthy()
+      expect(refresh).not.toHaveBeenCalled()
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('opens the view selected in My Lexora without a switcher or empty toolbar row', () => {

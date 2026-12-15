@@ -390,12 +390,6 @@
   flex: 0 0 auto;
 }
 
-.toolbar-filter-toggle-active {
-  background: var(--surface);
-  border-color: var(--accent);
-  color: var(--text);
-}
-
 .toolbar-filter-badge {
   display: inline-flex;
   align-items: center;

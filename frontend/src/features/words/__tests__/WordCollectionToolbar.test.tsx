@@ -71,6 +71,8 @@ describe('permanent vocabulary search', () => {
 
   it('keeps the query after focus leaves the search field', () => {
     render(<Toolbar />)
+    const filters = screen.getByRole('button', {name: 'Toggle filters'})
+    const restingClass = filters.className
     const input = screen.getByRole('searchbox', {name: 'Search words'}) as HTMLInputElement
 
     act(() => input.focus())
@@ -78,9 +80,12 @@ describe('permanent vocabulary search', () => {
 
     act(() => input.blur())
     expect(input.value).toBe('привет')
+    expect(within(filters).getByText('1')).toBeTruthy()
+    expect(filters.className).toBe(restingClass)
 
     fireEvent.click(screen.getByRole('button', {name: 'Clear search'}))
     expect(input.value).toBe('')
+    expect(within(filters).queryByText('1')).toBeNull()
     expect(document.activeElement).toBe(input)
   })
 
@@ -140,12 +145,15 @@ describe('permanent vocabulary search', () => {
     const change = vi.fn()
     render(<WordCollectionToolbar
       wordSearch="" setWordSearch={change} sortBy="level-asc" setSortBy={change}
-      levelFilter="all" setLevelFilter={change} posFilter={null} setPosFilter={change}
+      levelFilter="all" setLevelFilter={change} posFilter="noun" setPosFilter={change}
       cefrFilter="A1" setCefrFilter={change} completeness="all" setCompleteness={change}
       onReset={change} totalWordsOverall={7354} topicTotalCount={7354} filteredCount={850}
       pageStart={1} pageEnd={50} levelSummary={{1: 680, 3: 0, 4: 170, 5: 0}}
       progressCount={850}
     />)
+    const filters = screen.getByRole('button', {name: 'Toggle filters'})
+    expect(within(filters).getByText('2')).toBeTruthy()
+    expect(filters.classList.contains('toolbar-filter-toggle-active')).toBe(false)
     expect(screen.getByLabelText('850 matching words').textContent).toBe('· 850')
     expect(screen.queryByText(/7,354/)).toBeNull()
     expect(screen.getByRole('progressbar').getAttribute('aria-valuetext')).toBe('20.00% strong')

@@ -98,7 +98,7 @@ export function WordCollectionToolbar({
   const effectiveSortBy = sortBy
   const searchActive = wordSearch.trim() !== ''
   const activeFilterCount = levels.length + positions.length + cefrs.length + topicFilter.length + (completeness !== 'all' ? 1 : 0)
-  const hasActiveFilters = activeFilterCount > 0
+  const filterBadgeCount = activeFilterCount + Number(searchActive)
   const progressTotal = (progressCount ?? filteredCount) || 1
 
   function handleSortChange(v: SortOption) {
@@ -216,12 +216,12 @@ export function WordCollectionToolbar({
           </div>}
         </div>
         <div className="toolbar-actions-tools" inert={mobile && searchFocused}>
-          <button type="button" className={`dropdown-trigger word-list-control toolbar-filter-toggle ${hasActiveFilters || searchActive || filtersOpen ? 'toolbar-filter-toggle-active' : ''}`}
+          <button type="button" className="dropdown-trigger word-list-control toolbar-filter-toggle"
             onClick={() => setFiltersOpen(!filtersOpen)} aria-label="Toggle filters" aria-expanded={filtersOpen}>
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
               <path d="M2 4h12M2 12h12"/><circle cx="6" cy="4" r="2" fill="var(--surface-2)"/><circle cx="10" cy="12" r="2" fill="var(--surface-2)"/>
             </svg>
-            Filters{activeFilterCount + Number(searchActive) > 0 && <span className="toolbar-filter-badge">{activeFilterCount + Number(searchActive)}</span>}
+            Filters{filterBadgeCount > 0 && <span className="toolbar-filter-badge">{filterBadgeCount}</span>}
           </button>
         </div>
         <div className="toolbar-inline-search" onBlur={event => {

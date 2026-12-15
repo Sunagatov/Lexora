@@ -1,7 +1,7 @@
 import {useEffect, useRef, useState} from 'react'
 import {CEFR_LEVELS, LEVEL_LABELS, LEVELS} from '@/features/words/model/wordDomain'
 import {updatePreferences, type WordMixPreferences} from './api'
-import {useWordMixView} from './useWordMixView'
+import {supportsDailyPractice, useWordMixView} from './useWordMixView'
 
 export function AccountWordMix({preferences}: {preferences: WordMixPreferences}) {
   const [view, selectView] = useWordMixView()
@@ -36,8 +36,10 @@ export function AccountWordMix({preferences}: {preferences: WordMixPreferences})
         <div className="account-segments" role="group" aria-label="Word mix view">
           <button type="button" aria-pressed={view === 'list'} onClick={() => selectView('list')}>List</button>
           <button type="button" aria-pressed={view === 'swipe'} onClick={() => selectView('swipe')}>Swipe</button>
+          {supportsDailyPractice() && <button type="button" aria-pressed={view === 'practice'} onClick={() => selectView('practice')}>Daily practice</button>}
         </div>
       </div>
+      {view === 'practice' && <p className="account-help">Daily practice uses your review schedule. The set options below apply to List and Swipe.</p>}
     </section>
     <section className="account-surface" aria-labelledby="mix-size-title">
       <h2 className="account-card-title" id="mix-size-title">Set size</h2>
