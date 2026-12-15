@@ -1,16 +1,31 @@
-# Lexora
+<div align="center">
+  <h1>Lexora</h1>
+  <p><strong>📚 Collect words in nine languages and practise with a daily mix drawn from your library.</strong></p>
+  <p>
+    <a href="https://lexora.zuf.uk/">🌐 Open Lexora</a> ·
+    <a href="#main-features">✨ Features</a> ·
+    <a href="#local-development">🚀 Local setup</a> ·
+    <a href="#container-images">📦 Images</a> ·
+    <a href="CHANGELOG.md">📋 Changelog</a>
+  </p>
+  <p>
+    <a href="backend/pyproject.toml"><img alt="FastAPI" src="https://img.shields.io/badge/FastAPI-106C70?style=flat-square"></a>
+    <a href="frontend/package.json"><img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-245CA6?style=flat-square"></a>
+  </p>
+  <p>
+    <a href="https://buymeacoffee.com/lucky_1uck">
+      <img src="https://img.shields.io/badge/Support_the_project-FFDD00?style=for-the-badge&amp;logo=buymeacoffee&amp;logoColor=black" alt="Support the project" width="260" height="40">
+    </a>
+  </p>
+</div>
 
-A personal multilingual vocabulary library for collecting words and phrases, practising them and tracking what you know.
+## 🗣️ Try a study session
 
-[Changelog](CHANGELOG.md)
+Lexora is a personal library. The hosted app requires owner sign-in. To explore it with your own data, follow the [local setup](#local-development).
 
-<p>
-  <a href="https://buymeacoffee.com/lucky_1uck">
-    <img src="https://img.shields.io/badge/Support_the_project-FFDD00?style=for-the-badge&amp;logo=buymeacoffee&amp;logoColor=black" alt="Support the project" width="260" height="40">
-  </a>
-</p>
-
-[Open Lexora](https://lexora.zuf.uk/) · Owner sign-in required.
+1. Choose a language and create a topic such as *At the station*.
+2. Save a phrase with its translation and an example. Add it to favourites so you can find it again.
+3. Open **Daily Word Mix** to review a set of entries. Use the knowledge filter to find words that still need practice.
 
 ## Learn across languages
 
@@ -40,6 +55,21 @@ vocabulary browsing does not require an AI key.
 | Data | SQLAlchemy 2, PostgreSQL, Alembic |
 | UI | React 19, TypeScript, Vite |
 | Checks | pytest, Ruff, Vitest, ESLint |
+
+<a name="container-images"></a>
+
+## 📦 Linux AMD64 images
+
+The [v2026.12.15 release](https://github.com/Sunagatov/Lexora/releases/tag/v2026.12.15) includes an `images.lock.json` file with the exact source revision and image digests.
+
+```sh
+docker pull ghcr.io/sunagatov/lexora-backend:2026.12.15
+docker pull ghcr.io/sunagatov/lexora-frontend:2026.12.15
+```
+
+The web client uses its own origin for API requests. Route the API paths to the backend, then follow the [database and migration instructions](backend/README.md). Each installation starts with its own vocabulary data.
+
+**GitHub Packages** · [lexora-backend](https://github.com/users/Sunagatov/packages/container/package/lexora-backend) · [lexora-frontend](https://github.com/users/Sunagatov/packages/container/package/lexora-frontend)
 
 ## Local development
 
