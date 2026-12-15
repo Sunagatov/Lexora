@@ -93,9 +93,11 @@ The homepage has no separate My Vocabulary summary card. Daily Word Mix remains
 available through the sidebar/menu. Its shared toolbar shows one knowledge
 distribution bar, an All words / Daily Word Mix breadcrumb and New set beside
 the heading; completion continues to be tracked without another progress bar.
-The List/Swipe selector lives in My Lexora → Daily Word Mix, not above the
-review toolbar. It retains the existing device-local `lexora-word-mix-view`
-preference; set generation and the current queue are unchanged by switching views.
+Choose List, Swipe or Daily practice in My Lexora → Daily Word Mix → Review view.
+The choice uses the existing device-local `lexora-word-mix-view` preference.
+List is the default. Daily practice requires IndexedDB and opens the scheduled
+recall deck independently of the current mix. Ending practice shows the list
+for this visit and keeps the saved choice for the next visit.
 
 The shared Add word action is available on the homepage, bulk vocabulary, and
 topic lists. Its modal preserves drafts after failed saves and prevents duplicate
@@ -153,12 +155,12 @@ Typical path:
 - queue item completion updates queue state
 - frontend renders resulting queue response
 
-Daily Word Mix has List and Swipe views over the same queue. Swipe presents one
+The List and Swipe views of Daily Word Mix share a queue. Swipe presents one
 word with its translations, selected pronunciation and a saved example. Right
 rates Strong (4), left Parked (5), up Okay (3), and down skips locally without a
 knowledge or completion request. Visible buttons provide the same actions.
-Previous/Next only navigate; there is no Undo action. Direction previews require
-an 80px unambiguous drag before release, and pointer cancellation never rates.
+Previous/Next only navigate. A right swipe shows the Strong label and arrow
+alone once it crosses the rating threshold. Pointer cancellation never rates.
 The example area scrolls independently of the gesture surface.
 
 The versioned per-learning-language local storage entry contains queue identity,

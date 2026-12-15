@@ -96,7 +96,9 @@ function DictionaryRow({word, wordList, fromTopicSlug, reviewMode = false, expan
       <span className={`dictionary-level-dot ${lc}`} role="img" aria-label={`Knowledge level: ${levelLabel}`} />
     </div>
     {!slide && offset !== 0 && <span className="dictionary-swipe-feedback" aria-hidden="true">
-      {offset > 0 ? 'Strong →' : '← Parked'}{ready ? ' · Release' : ' · Keep swiping'}
+      {offset > 0 ? 'Strong →' : '← Parked'}
+      {!ready && ' · Keep swiping'}
+      {ready && offset < 0 && ' · Release'}
     </span>}
     {expanded && <div id={panelId} className="dictionary-row-details" data-no-swipe>
       <div className="dictionary-row-tools">

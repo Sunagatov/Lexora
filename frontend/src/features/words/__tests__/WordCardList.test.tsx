@@ -172,6 +172,7 @@ describe('WordCardList', () => {
       fireEvent(card, event)
       if (type === 'pointermove') {
         await waitFor(() => expect(card.style.getPropertyValue('--swipe-x')).toBe('95px'))
+        expect(screen.getByText('Strong →')).toBeTruthy()
         expect(card.classList.contains('vocabulary-dragging')).toBe(true)
       }
     }
@@ -243,7 +244,7 @@ describe('WordCardList', () => {
 })
 
 
-it('does not promise Release for a diagonal drag that will not save', async () => {
+it('keeps the short swipe hint for a diagonal drag that will not save', async () => {
   const onUpdate = vi.fn()
   const router = createMemoryRouter([{path: '/', element: <WordCardList words={[makeWord(1, 'patient')]} pendingWordId={null} onUpdate={onUpdate} />}])
   render(<QueryClientProvider client={new QueryClient()}><RouterProvider router={router} /></QueryClientProvider>)
@@ -254,7 +255,7 @@ it('does not promise Release for a diagonal drag that will not save', async () =
     Object.assign(event, {pointerType: 'touch', pointerId: 1, isPrimary: true, clientX: x, clientY: y})
     fireEvent(card, event)
   }
-  expect(screen.queryByText(/Release/)).toBeNull()
+  await waitFor(() => expect(screen.getByText(/Keep swiping/)).toBeTruthy())
   const event = new Event('pointerup', {bubbles: true})
   Object.assign(event, {pointerType: 'touch', pointerId: 1, isPrimary: true, clientX: 195, clientY: 190})
   await act(async () => { fireEvent(card, event) })

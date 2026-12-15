@@ -1,12 +1,19 @@
 import {useState} from 'react'
 
-type WordMixView = 'list' | 'swipe'
+type WordMixView = 'list' | 'swipe' | 'practice'
 const storageKey = 'lexora-word-mix-view'
 
-// Keep the existing device-local choice when moving its control into My Lexora.
+export function supportsDailyPractice() {
+  return 'indexedDB' in window
+}
+
 export function useWordMixView() {
   const [view, setView] = useState<WordMixView>(() => {
-    try { return localStorage.getItem(storageKey) === 'swipe' ? 'swipe' : 'list' }
+    try {
+      const saved = localStorage.getItem(storageKey)
+      if (saved === 'practice' && supportsDailyPractice()) return saved
+      return saved === 'swipe' ? 'swipe' : 'list'
+    }
     catch { return 'list' }
   })
 

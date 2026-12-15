@@ -87,6 +87,8 @@ and New set in its heading row. Only the knowledge distribution bar is shown;
 session completion still updates as words are rated, without a separate Reviewed bar.
 Collection headings show only the matching word count, without an unfiltered
 "of N" suffix. Search and sort/filter controls share the same resting border colour.
+The Filters badge counts selected filters and a nonempty search. Applying filters
+keeps the border neutral. Keyboard focus remains visible.
 The desktop sidebar collapse/expand button sits beside topic search in the header,
 including when collapsed. The application footer does not repeat the Lexora brand.
 Knowledge choices open a large mobile bottom sheet or an anchored desktop dialog,
@@ -109,8 +111,9 @@ in place until navigation or filter changes. Lists reuse normal sorting, search,
 filters and pagination. Offline copies retain the flag and use the same filters.
 
 My Lexora also owns Statistics, Import/Export, Trash, Offline, study defaults and
-appearance. Daily Word Mix settings live at `/account/word-mix`, shared across
-languages and devices. Size, included knowledge/CEFR levels, recent-review cooldown
+appearance. At `/account/word-mix`, Review view selects List, Swipe or Daily practice
+on this device. Set preferences are shared across languages and devices.
+Size, included knowledge/CEFR levels, recent-review cooldown
 and topic balancing affect the next generated set. All topics in the current
 language are eligible. A custom size accepts whole numbers 1–1000, alongside
 50/100/200/500 presets. Existing generation defaults remain until customised.
