@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
 from app.features.languages.catalog import Language, TranslationLanguage
 from app.features.topics.constants import TOPIC_NAME_MAX_LEN
@@ -22,6 +22,7 @@ from app.features.words.enrichment import (
     EXAMPLE_TARGET_COUNT,
     example_enrichment_status,
     needs_example_enrichment,
+    visible_topic_ids,
 )
 from app.features.words.enrichment import (
     example_count as count_examples,
@@ -34,10 +35,10 @@ if TYPE_CHECKING:
 # ── Nested schemas for entry tables ──
 
 class VerbFormData(BaseModel):
-    past_simple: str | None = None
-    past_participle: str | None = None
-    present_participle: str | None = None
-    third_person: str | None = None
+    past_simple: str | None = Field(default=None, max_length=255)
+    past_participle: str | None = Field(default=None, max_length=255)
+    present_participle: str | None = Field(default=None, max_length=255)
+    third_person: str | None = Field(default=None, max_length=255)
 
     model_config = ConfigDict(extra="forbid")
 
@@ -49,18 +50,28 @@ class ConfusableEntry(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
 
+def _unique_confusables(entries: list[ConfusableEntry]) -> list[ConfusableEntry]:
+    if len({entry.value.casefold() for entry in entries}) != len(entries):
+        raise ValueError("Confusable words must be unique")
+    return entries
+
+
+ConfusableEntries = Annotated[list[ConfusableEntry], AfterValidator(_unique_confusables)]
+PositiveId = Annotated[int, Field(gt=0)]
+
+
 # ── Create ──
 
 class WordCreate(BaseModel):
-    topic_ids: list[int] = Field(min_length=1)
+    topic_ids: list[PositiveId] = Field(min_length=1)
     term: str = Field(min_length=1, max_length=WORD_TERM_MAX_LEN)
     language: Language = "en"
     translation_language: TranslationLanguage = "ru"
     transliteration: str | None = None
     definition: str | None = None
-    pronunciation_ipa: str | None = None
-    pronunciation_audio_url: str | None = None
-    image_url: str | None = None
+    pronunciation_ipa: str | None = Field(default=None, max_length=255)
+    pronunciation_audio_url: str | None = Field(default=None, max_length=512)
+    image_url: str | None = Field(default=None, max_length=512)
     part_of_speech: str | None = None
     cefr_level: CefrLevel | None = None
     register: WordRegister | None = None
@@ -70,13 +81,13 @@ class WordCreate(BaseModel):
     pattern: str | None = None
     notes: str | None = None
     is_active: bool = True
-    source: str = "manual"
+    source: str = Field(default="manual", pattern=r"^(manual|import|start1s.{3})$")
     translation_entries: list[str] | None = None
     example_entries: list[str] | None = None
     synonym_entries: list[str] | None = None
     antonym_entries: list[str] | None = None
     collocation_entries: list[str] | None = None
-    confusable_entries: list[ConfusableEntry] | None = None
+    confusable_entries: ConfusableEntries | None = None
     verb_form: VerbFormData | None = None
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
@@ -86,15 +97,15 @@ class WordCreate(BaseModel):
 
 class WordUpdate(BaseModel):
     is_favorite: bool | None = None
-    topic_ids: list[int] | None = Field(default=None, min_length=1)
+    topic_ids: list[PositiveId] | None = Field(default=None, min_length=1)
     term: str | None = Field(default=None, min_length=1, max_length=WORD_TERM_MAX_LEN)
     language: Language | None = None
     translation_language: TranslationLanguage = "ru"
     transliteration: str | None = None
     definition: str | None = None
-    pronunciation_ipa: str | None = None
-    pronunciation_audio_url: str | None = None
-    image_url: str | None = None
+    pronunciation_ipa: str | None = Field(default=None, max_length=255)
+    pronunciation_audio_url: str | None = Field(default=None, max_length=512)
+    image_url: str | None = Field(default=None, max_length=512)
     part_of_speech: str | None = None
     cefr_level: CefrLevel | None = None
     register: WordRegister | None = None
@@ -110,13 +121,13 @@ class WordUpdate(BaseModel):
     synonym_entries: list[str] | None = None
     antonym_entries: list[str] | None = None
     collocation_entries: list[str] | None = None
-    confusable_entries: list[ConfusableEntry] | None = None
+    confusable_entries: ConfusableEntries | None = None
     verb_form: VerbFormData | None = None
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     @model_validator(mode="after")
-    def reject_explicit_nulls(self) -> "WordUpdate":
+    def reject_explicit_nulls(self) -> WordUpdate:
         for field in ("topic_ids", "term", "language", "is_active", "is_favorite"):
             if field in self.model_fields_set and getattr(self, field) is None:
                 raise ValueError(f"{field} cannot be null; omit it to leave it unchanged")
@@ -179,7 +190,7 @@ class WordResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     @classmethod
-    def from_word(cls, word: "Word") -> "WordResponse":
+    def from_word(cls, word: Word) -> WordResponse:
         ec = count_examples(word)
         vf = word.verb_form
         groups: dict[str, list[str]] = {}
@@ -188,7 +199,7 @@ class WordResponse(BaseModel):
         return cls(
             is_favorite=bool(getattr(word, "is_favorite", False)),
             id=word.id,
-            topic_ids=[t.id for t in word.topics if t.deleted_at is None],
+            topic_ids=visible_topic_ids(word),
             term=word.term,
             language=word.language,
             transliteration=getattr(word, "transliteration", None),
@@ -243,7 +254,7 @@ class WordInput(BaseModel):
     translation_language: TranslationLanguage = "ru"
     transliteration: str | None = None
     definition: str | None = None
-    pronunciation_ipa: str | None = None
+    pronunciation_ipa: str | None = Field(default=None, max_length=255)
     part_of_speech: str | None = None
     cefr_level: CefrLevel | None = None
     register: WordRegister | None = None
@@ -291,12 +302,20 @@ class WordListResponse(BaseModel):
 
 
 class BatchUpdateRequest(BaseModel):
-    word_ids: list[int] = Field(min_length=1)
+    word_ids: list[PositiveId] = Field(min_length=1)
     knowledge_level: KnowledgeLevel | None = Field(default=None, ge=KNOWLEDGE_LEVEL_MIN, le=KNOWLEDGE_LEVEL_MAX)
-    add_topic_ids: list[int] | None = None
-    remove_topic_ids: list[int] | None = None
+    add_topic_ids: list[PositiveId] | None = None
+    remove_topic_ids: list[PositiveId] | None = None
 
     model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="after")
+    def validate_actions(self) -> BatchUpdateRequest:
+        if self.knowledge_level is None and not self.add_topic_ids and not self.remove_topic_ids:
+            raise ValueError("A rating or a topic change is required")
+        if set(self.add_topic_ids or ()).intersection(self.remove_topic_ids or ()):
+            raise ValueError("Cannot both add and remove the same topic")
+        return self
 
 
 class BatchUpdateResponse(BaseModel):

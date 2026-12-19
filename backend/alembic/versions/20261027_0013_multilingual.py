@@ -1,6 +1,7 @@
 """Preserve the existing English library while adding multilingual namespaces."""
 
 import sqlalchemy as sa
+
 from alembic import op
 
 revision = "20261027_0013"

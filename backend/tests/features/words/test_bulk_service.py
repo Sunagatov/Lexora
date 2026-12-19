@@ -3,7 +3,11 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from app.features.topics.service import InvalidTopicNameError, TopicNameConflictError, TopicSlugConflictError
+from app.features.topics.service import (
+    InvalidTopicNameError,
+    TopicNameConflictError,
+    TopicSlugConflictError,
+)
 from app.features.words.bulk import service as bulk_service
 from app.features.words.schemas import WordBulkCreate, WordInput
 

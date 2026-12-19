@@ -5,12 +5,12 @@ import pytest
 from fastapi import HTTPException
 
 from app.features.topics.service import MissingTopicsError
-from app.features.words import router as words_router
 from app.features.words import agent_router
-from app.features.words.bulk.service import BulkTopicInTrashError
-from app.features.words.exceptions import DuplicateWordInTopicError
+from app.features.words import router as words_router
 from app.features.words.ai_review.schemas import AiReviewImportRequest
 from app.features.words.ai_review.service import AiReviewImportError
+from app.features.words.bulk.service import BulkTopicInTrashError
+from app.features.words.exceptions import DuplicateWordInTopicError
 from app.features.words.schemas import WordBulkCreate, WordCreate, WordInput, WordUpdate
 
 

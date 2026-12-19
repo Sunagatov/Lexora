@@ -857,14 +857,17 @@ User is on the "All Words" page
 | `buildSavePayload` destroys verb form data | ✅ Fixed — all 4 verb form fields preserved |
 | `isVerb` check missing "phrasal verb" | ✅ Fixed — includes both "verb" and "phrasal verb" |
 
-### Not fixed (pre-existing, out of scope)
+### Follow-up status
+
+The numbered scenarios above document the original implementation. See
+[API surface](../api-surface.md) for current request validation and behavior.
 
 | Issue | Status |
 |-------|--------|
-| **P1**: No Pydantic validation for enum fields | ⬜ Still relies on DB CHECK constraints |
-| **P1**: Unknown POS silently becomes NULL | ⬜ Not changed |
-| **P1**: Trashed words block re-creation | ⬜ Not changed |
-| **P2**: Race condition → 500 | ⬜ Not changed |
+| **P1**: No Pydantic validation for enum fields | Request schemas validate language, CEFR, register and countability. |
+| **P1**: Unknown POS silently becomes NULL | Fixed. An unknown name returns `422`. |
+| **P1**: Trashed words block re-creation | Intentional duplicate protection. Restore the original word to keep its history. |
+| **P2**: Race condition → 500 | Identity writes are serialized. Topic membership and word availability are checked under the lock. |
 | **P2**: Session expiry generic error | ⬜ Not changed |
 | **P2**: No unsaved changes warning | ⬜ Not changed |
-| **P2**: QuickAddSheet only on StudyPage | ⬜ Not changed |
+| **P2**: QuickAddSheet only on StudyPage | Available on the homepage, bulk vocabulary, favorites and topic lists. |

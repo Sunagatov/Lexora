@@ -96,18 +96,20 @@ def get_deleted_topics(db: Session) -> list[Topic]:
     return list(db.scalars(select(Topic).where(Topic.deleted_at.is_not(None), Topic.language == learning_language(db)).order_by(Topic.deleted_at.desc())).all())
 
 
-def get_active_subtree_topic_ids(db: Session, root_topic_id: int) -> list[int]:
+def get_active_subtree_topic_ids(db: Session, root_topic_id: int | list[int]) -> list[int]:
+    roots = [root_topic_id] if isinstance(root_topic_id, int) else root_topic_id
     subtree = select(Topic.id).where(
-        Topic.id == root_topic_id,
+        Topic.id.in_(roots),
         Topic.language == learning_language(db),
         Topic.deleted_at.is_(None),
     ).cte(name="topic_subtree", recursive=True)
     topic_children = (
         select(Topic.id)
         .join(subtree, Topic.parent_topic_id == subtree.c.id)
-        .where(Topic.deleted_at.is_(None))
+        .where(Topic.deleted_at.is_(None), Topic.language == learning_language(db))
     )
-    subtree = subtree.union_all(topic_children)
+    # Distinct IDs also terminate recursion if a legacy link forms a cycle.
+    subtree = subtree.union(topic_children)
     stmt = select(subtree.c.id)
     rows = list(db.scalars(stmt).all())
     return [_coerce_topic_id(row) for row in rows]

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from app.features.topics.model import Topic
 
@@ -11,7 +11,7 @@ def soft_delete_exclusive_words(topic: Topic, now: datetime | None = None) -> No
     Called before any topic removal (soft-delete, hard-delete, purge) to prevent
     active words from ending up with zero active topics.
     """
-    ts = now or datetime.now(timezone.utc)
+    ts = now or datetime.now(UTC)
     for word in topic.words:
         if word.deleted_at is None and not any(
             linked_topic.deleted_at is None and linked_topic.id != topic.id
@@ -26,7 +26,7 @@ def soft_delete_all_words(topic: Topic, now: datetime | None = None) -> None:
 
     Used when delete_words=True is explicitly requested.
     """
-    ts = now or datetime.now(timezone.utc)
+    ts = now or datetime.now(UTC)
     for word in topic.words:
         if word.deleted_at is None:
             word.deleted_at = ts

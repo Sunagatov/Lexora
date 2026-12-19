@@ -1,8 +1,8 @@
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 from openpyxl import Workbook
-from unittest.mock import MagicMock
 
 from app.features.words.workbook import cells as workbook_cells
 from app.features.words.workbook import format as workbook_format
@@ -31,10 +31,10 @@ def test_countability_validation_range_covers_all_export_values() -> None:
     ]
     assert countability_values == workbook_format.COUNTABILITY_VALUES
 
-    countability_validation = [
+    countability_validation = next(
         dv for dv in ws.data_validations.dataValidation
         if str(dv.sqref) == "F2:F5"
-    ][0]
+    )
     assert countability_validation.formula1 == (
         f"={workbook_format.LISTS_SHEET_NAME}!$B$1:$B${len(workbook_format.COUNTABILITY_VALUES)}"
     )

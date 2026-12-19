@@ -6,13 +6,14 @@ from pathlib import Path
 import pytest
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
+from sqlalchemy import create_engine, inspect, text
+
 from app.features.smart_review import model as _queues  # noqa: F401
 from app.features.stats import model as _stats  # noqa: F401
 from app.features.topics import model as _topics  # noqa: F401
 from app.features.words import model as _words  # noqa: F401
 from app.features.words import progress as _progress  # noqa: F401
 from app.shared.db import Base
-from sqlalchemy import create_engine, inspect, text
 
 
 def migration(connection):

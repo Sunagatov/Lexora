@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, Header, HTTPException, Query
 from pydantic import BaseModel, Field, ValidationError, field_validator
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
@@ -31,7 +31,7 @@ from app.features.topics.exceptions import (
     TopicSlugConflictError,
 )
 from app.features.words.exceptions import DuplicateWordInTopicError
-from app.shared.deps import get_db
+from app.shared.deps import Database
 
 router = APIRouter(prefix="/api/offline", tags=["offline"])
 CatalogEpochHeader = Annotated[str | None, Header(alias="X-Lexora-Catalog-Epoch")]
@@ -61,14 +61,14 @@ def _begin_consistent_read(db: Session) -> None:
 
 
 @router.get("/identity")
-def get_catalog_identity(db: Annotated[Session, Depends(get_db)]):
+def get_catalog_identity(db: Database):
     cursor = read_catalog_cursor(db)
     return {"epoch": cursor.epoch if cursor else None}
 
 
 @router.get("/snapshot")
 def get_snapshot(
-    db: Annotated[Session, Depends(get_db)],
+    db: Database,
     all_languages: Annotated[bool, Header(alias="X-Lexora-All-Languages")] = False,
     include_revisions: bool = False,
     include_cursor: bool = False,
@@ -86,7 +86,7 @@ def get_snapshot(
 @router.post("/delta")
 def get_delta(
     revisions: OfflineRevisions,
-    db: Annotated[Session, Depends(get_db)],
+    db: Database,
     all_languages: Annotated[bool, Header(alias="X-Lexora-All-Languages")] = False,
     include_cursor: bool = False,
     cursor_version: Annotated[int, Query(ge=1, le=2)] = 1,
@@ -102,7 +102,7 @@ def get_delta(
 @router.post("/cursor")
 def get_cursor_changes(
     payload: CatalogChangeRequest,
-    db: Annotated[Session, Depends(get_db)],
+    db: Database,
     cursor_version: Annotated[int, Query(ge=1, le=2)] = 1,
 ):
     _begin_consistent_read(db)
@@ -112,7 +112,7 @@ def get_cursor_changes(
 @router.post("/changes")
 def sync_change(
     change: OfflineChange,
-    db: Annotated[Session, Depends(get_db)],
+    db: Database,
     conflict_details: Annotated[bool, Header(alias="X-Lexora-Conflict-Details")] = False,
     catalog_epoch: CatalogEpochHeader = None,
     catalog_revision: CatalogRevisionHeader = None,
@@ -157,7 +157,7 @@ def sync_change(
 @router.post("/changes/batch")
 def sync_change_batch(
     payload: OfflineChangeBatch,
-    db: Annotated[Session, Depends(get_db)],
+    db: Database,
     catalog_epoch: CatalogEpochHeader = None,
     catalog_revision: CatalogRevisionHeader = None,
     catalog_checkpoint: CatalogCheckpointHeader = None,

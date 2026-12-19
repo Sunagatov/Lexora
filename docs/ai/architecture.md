@@ -94,7 +94,10 @@ available through the sidebar/menu. Its shared toolbar shows one knowledge
 distribution bar, an All words / Daily Word Mix breadcrumb and New set beside
 the heading; completion continues to be tracked without another progress bar.
 Choose List, Swipe or Daily practice in My Lexora → Daily Word Mix → Review view.
-The choice uses the existing device-local `lexora-word-mix-view` preference.
+The choice uses the device-local `lexora-word-mix-view` preference. It and
+`lexora-vocabulary-swipe-style` use the same storage subscription logic. Changes
+propagate between tabs. If browser storage rejects a write, the current tab
+retains the choice across navigation until the next reload.
 List is the default. Daily practice requires IndexedDB and opens the scheduled
 recall deck independently of the current mix. Ending practice shows the list
 for this visit and keeps the saved choice for the next visit.

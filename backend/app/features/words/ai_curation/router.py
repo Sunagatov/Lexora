@@ -1,7 +1,5 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy.orm import Session
+from fastapi import APIRouter, HTTPException, Query, status
 
-from app.shared.deps import get_db
 from app.features.words.ai_curation.schemas import (
     AiCurationImportRequest,
     AiCurationImportResponse,
@@ -16,15 +14,16 @@ from app.features.words.ai_curation.service import (
     import_ai_curation,
     list_topics_page,
 )
+from app.shared.deps import Database
 
 router = APIRouter(prefix="/api/ai-curation", tags=["ai-curation"])
 
 
 @router.get("/topics", response_model=AiCurationTopicListResponse)
 def list_ai_curation_topics(
+    db: Database,
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=50, ge=1, le=200),
-    db: Session = Depends(get_db),
 ) -> AiCurationTopicListResponse:
     return list_topics_page(db, page=page, page_size=page_size)
 
@@ -32,9 +31,9 @@ def list_ai_curation_topics(
 @router.get("/topics/{topic_id}/words", response_model=AiCurationTopicWordsResponse)
 def list_ai_curation_topic_words(
     topic_id: int,
+    db: Database,
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=100, ge=1, le=200),
-    db: Session = Depends(get_db),
 ) -> AiCurationTopicWordsResponse:
     try:
         return export_topic_words_page(db, topic_id=topic_id, page=page, page_size=page_size)
@@ -49,11 +48,11 @@ def list_ai_curation_topic_words(
 )
 def export_ai_curation_topic(
     topic_id: int,
+    db: Database,
     lean: bool = Query(default=False, description="Return minimal export (id, term, examples only) for ChatGPT enrichment"),
     needs_examples_only: bool = Query(default=False, description="When using lean export, return only words with fewer than 3 examples"),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=100, ge=1, le=200),
-    db: Session = Depends(get_db),
 ) -> AiCurationTopicWordsLeanResponse | AiCurationTopicWordsResponse:
     try:
         if lean:
@@ -72,7 +71,7 @@ def export_ai_curation_topic(
 @router.post("/import", response_model=AiCurationImportResponse)
 def import_ai_curation_payload(
     payload: AiCurationImportRequest,
-    db: Session = Depends(get_db),
+    db: Database,
 ) -> AiCurationImportResponse:
     try:
         return import_ai_curation(db, payload)

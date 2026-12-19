@@ -4,20 +4,19 @@ import argparse
 import os
 import sys
 from collections import defaultdict
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, TypeAlias, cast
+from typing import Any, cast
 
 import httpx
 
 from app.features.words.constants import PROGRESS_SOURCE_JSON_IMPORT
-from app.shared.auth import CSRF_HEADER_NAME
-
-from app.shared.text import normalize_term
 from app.scripts.split_large_topics_io import ARTIFACT_ROOT, fetch_json, login, write_json
+from app.shared.auth import CSRF_HEADER_NAME
+from app.shared.text import normalize_term
 
-JsonDict: TypeAlias = dict[str, Any]
-JsonList: TypeAlias = list[JsonDict]
+type JsonDict = dict[str, Any]
+type JsonList = list[JsonDict]
 
 PROD_URL = "https://lexora.zuf.uk"
 ARTIFACT_DIR = ARTIFACT_ROOT / "animals-refinement"
@@ -302,7 +301,7 @@ def main() -> None:
         args.dry_run = True
 
     password = _require_password()
-    artifact_dir = Path(args.artifacts_dir) / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    artifact_dir = Path(args.artifacts_dir) / datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     artifact_dir.mkdir(parents=True, exist_ok=True)
 
     with httpx.Client(timeout=120) as http:
@@ -468,7 +467,7 @@ def main() -> None:
         write_json(
             artifact_dir / "validation.json",
             {
-                "validated_at": datetime.now(timezone.utc).isoformat(),
+                "validated_at": datetime.now(UTC).isoformat(),
                 "animals_topic_id": int(latest_animals["id"]),
                 "word_count": len(final_words),
             },

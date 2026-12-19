@@ -89,7 +89,6 @@ export function WordTable({words, wordList, pendingWordId, pendingWordIds, fromT
                     )}
                     <button type="button"
                       className={`wdp-speak-btn ripple-btn${speakingId === word.id ? ' is-speaking' : ''}`}
-                      style={{marginLeft: 0}}
                       onClick={(e) => { e.stopPropagation(); speak(word.id, word.term) }}
                       aria-label={`Pronounce ${word.term}`}>
                       <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
@@ -124,8 +123,8 @@ export function WordTable({words, wordList, pendingWordId, pendingWordIds, fromT
                           onSelect={(l) => { onUpdate(word.id, l); setOpenId(null) }}
                           onClose={() => setOpenId(null)} />
                       )}
-                      <FavoriteButton word={word} />
                       <WordActionsMenu word={word} wordList={wordList} fromTopicSlug={fromTopicSlug} disabled={pendingWordIds?.has(word.id) || pendingWordId === word.id} />
+                      <FavoriteButton word={word} />
                     </div>
                   </td>
                 </tr>

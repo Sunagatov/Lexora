@@ -1,11 +1,19 @@
-from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy.orm import Session
+from fastapi import APIRouter, HTTPException, status
 
-from app.shared.deps import get_db
 from app.features.topics.api import get_all_topics, get_topic_by_id
-from app.features.topics.schemas import TopicCreate, TopicResponse, TopicSidebarStatsResponse, TopicUpdate
+from app.features.topics.refinement_schemas import (
+    TopicAuditResponse,
+    TopicSplitPlanRequest,
+    TopicSplitPlanResponse,
+)
+from app.features.topics.refinement_service import build_topic_audit, build_topic_split_plan
+from app.features.topics.schemas import (
+    TopicCreate,
+    TopicResponse,
+    TopicSidebarStatsResponse,
+    TopicUpdate,
+)
 from app.features.topics.service import (
-    delete_topic as delete_topic_service,
     InvalidTopicNameError,
     InvalidTopicParentError,
     TopicHasActiveChildrenError,
@@ -15,35 +23,33 @@ from app.features.topics.service import (
     create_topic,
     update_topic,
 )
-from app.features.topics.refinement_schemas import (
-    TopicAuditResponse,
-    TopicSplitPlanRequest,
-    TopicSplitPlanResponse,
+from app.features.topics.service import (
+    delete_topic as delete_topic_service,
 )
-from app.features.topics.refinement_service import build_topic_audit, build_topic_split_plan
+from app.shared.deps import Database
 
 router = APIRouter(prefix="/api/topics", tags=["topics"])
 
 
 @router.get("", response_model=list[TopicResponse])
-def list_topics(db: Session = Depends(get_db)) -> list[TopicResponse]:
+def list_topics(db: Database) -> list[TopicResponse]:
     topics = get_all_topics(db)
     responses: list[TopicResponse] = [TopicResponse.model_validate(topic) for topic in topics]
     return responses
 
 
 @router.get("/sidebar-stats", response_model=TopicSidebarStatsResponse)
-def sidebar_stats(db: Session = Depends(get_db)) -> TopicSidebarStatsResponse:
+def sidebar_stats(db: Database) -> TopicSidebarStatsResponse:
     return compute_topic_sidebar_stats(db)
 
 
 @router.get("/audit", response_model=TopicAuditResponse)
-def audit_topics(db: Session = Depends(get_db)) -> TopicAuditResponse:
+def audit_topics(db: Database) -> TopicAuditResponse:
     return build_topic_audit(db)
 
 
 @router.get("/{topic_id}", response_model=TopicResponse)
-def get_topic(topic_id: int, db: Session = Depends(get_db)) -> TopicResponse:
+def get_topic(topic_id: int, db: Database) -> TopicResponse:
     topic = get_topic_by_id(db, topic_id)
     if topic is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Topic not found")
@@ -52,7 +58,7 @@ def get_topic(topic_id: int, db: Session = Depends(get_db)) -> TopicResponse:
 
 
 @router.post("", response_model=TopicResponse, status_code=status.HTTP_201_CREATED)
-def create_topic_route(payload: TopicCreate, db: Session = Depends(get_db)) -> TopicResponse:
+def create_topic_route(payload: TopicCreate, db: Database) -> TopicResponse:
     try:
         response: TopicResponse = TopicResponse.model_validate(create_topic(db, payload))
         return response
@@ -67,7 +73,7 @@ def create_topic_route(payload: TopicCreate, db: Session = Depends(get_db)) -> T
 
 
 @router.put("/{topic_id}", response_model=TopicResponse)
-def update_topic_route(topic_id: int, payload: TopicUpdate, db: Session = Depends(get_db)) -> TopicResponse:
+def update_topic_route(topic_id: int, payload: TopicUpdate, db: Database) -> TopicResponse:
     topic = get_topic_by_id(db, topic_id)
     if topic is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Topic not found")
@@ -88,7 +94,7 @@ def update_topic_route(topic_id: int, payload: TopicUpdate, db: Session = Depend
 def split_topic_plan(
     topic_id: int,
     payload: TopicSplitPlanRequest,
-    db: Session = Depends(get_db),
+    db: Database,
 ) -> TopicSplitPlanResponse:
     try:
         return build_topic_split_plan(db, topic_id, payload)
@@ -97,7 +103,7 @@ def split_topic_plan(
 
 
 @router.delete("/{topic_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_topic(topic_id: int, delete_words: bool = False, db: Session = Depends(get_db)) -> None:
+def delete_topic(topic_id: int, db: Database, delete_words: bool = False) -> None:
     topic = get_topic_by_id(db, topic_id)
     if topic is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Topic not found")

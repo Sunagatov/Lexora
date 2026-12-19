@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from sqlalchemy.orm import Session
 
+from app.features.languages.catalog import learning_language
 from app.features.topics.model import Topic
 from app.features.words.api import existing_normalized_terms, sync_word_multivalue_fields
 from app.features.words.domain import assert_no_duplicate_word
@@ -111,7 +112,7 @@ def import_words_workbook(db: Session, content: bytes) -> WorkbookImportResponse
     Browser imports must use the separate preview/apply endpoints. Explicit local
     callers still get atomic content-only updates, with progress and blanks preserved.
     """
-    source = read_import_source(content)
+    source = read_import_source(content, language=learning_language(db))
     reviewed = preview_import(db, source, mode="content", minimum_translations=0)
     if reviewed["errors"]:
         raise InvalidWorkbookError("; ".join(item["message"] for item in reviewed["errors"]))

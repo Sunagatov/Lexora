@@ -56,6 +56,9 @@ export function SmartReviewView({queue, isLoading, topics = []}: Props) {
   const settingsSaving = navigator.onLine && preferences.status === 'saving'
   const [preferredView, selectView] = useWordMixView()
   const [practiceEnded, setPracticeEnded] = useState(false)
+  useEffect(() => {
+    if (preferredView !== 'practice') setPracticeEnded(false)
+  }, [preferredView])
   const view = preferredView === 'practice' && practiceEnded ? 'list' : preferredView
   const [failedLevel, setFailedLevel] = useState<{wordId: number; level: WordKnowledgeLevel} | null>(null)
   const words = useMemo(() => view === 'list' ? (queue?.items ?? []).map(item => item.word) : [], [queue?.items, view])

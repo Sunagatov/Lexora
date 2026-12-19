@@ -222,7 +222,8 @@ def test_library_readiness_matches_selected_language_and_gap_lists(db):
     second = Topic(name='Second', slug='second', parent_topic=first)
     one = Word(term='one', topics=[first, second], translation_items=[WordTranslation(position=0, value='один')],
                example_items=[WordExample(position=0, value='One word.')])
-    two = Word(term='two', translation_items=[WordTranslation(position=0, value='two', language='en')])
+    two = Word(term='two', translation_items=[WordTranslation(position=0, value='two', language='en')],
+               example_items=[WordExample(position=i, value=blank) for i, blank in enumerate([' ', '\t', '\n'])])
     archived = Word(term='archived', deleted_at=datetime.now(UTC))
     db.add_all([one, two, archived, Word(term='uno', language='es')])
     db.commit()
@@ -281,3 +282,27 @@ def test_unchanged_rating_counts_study_activity_without_improvement(db, source, 
     assert stats.retention_summary.improved_words == 0
     assert stats.retention_summary.regressed_words == 0
     assert stats.efficiency_summary.total_review_events == expected
+
+
+def test_library_counts_and_practice_use_readable_content_in_the_requested_language(concurrency_engine):
+    with Session(concurrency_engine) as db:
+        blank = Word(term="blank", knowledge_level=1, translation_items=[
+            WordTranslation(position=0, language="en", value=" \t\n"),
+            WordTranslation(position=0, language="ru", value="пустой"),
+        ])
+        ready = Word(term="ready", knowledge_level=1, translation_items=[
+            WordTranslation(position=0, language="en", value="prepared")],
+            explanation_groups={"en": {"definition": "Prepared for an activity."}})
+        db.add_all([blank, ready])
+        db.commit()
+        configure_language(db, "en", "en")
+        stats = stats_router.get_library_stats(db)
+        assert stats.enrichment_coverage.with_definition == 1
+        assert stats.enrichment_coverage.with_translation == 1
+        assert stats.readiness.missing_translation == 1
+        assert [w.term for w in stats_router.get_library_entries(db, "translation").entries] == ["blank"]
+        assert [w.term for w in stats_router.get_revisit_practice(db, "weak")] == ["ready"]
+        assert [w.term for w in stats_router.get_recall_due(db)] == ["ready"]
+        configure_language(db, "en", "ru")
+        assert stats_router.get_library_stats(db).enrichment_coverage.with_definition == 0
+        assert [w.term for w in stats_router.get_recall_due(db)] == ["blank"]

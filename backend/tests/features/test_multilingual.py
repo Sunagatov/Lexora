@@ -4,16 +4,17 @@ from io import BytesIO
 from uuid import uuid4
 
 import pytest
+from fastapi import Depends, Request
+from fastapi.testclient import TestClient
+from openpyxl import load_workbook
+from sqlalchemy.orm import Session
+
 from app.features.languages.catalog import configure_language
 from app.features.offline.router import router as offline_router
 from app.features.smart_review.router import router as review_router
 from app.features.words.agent_router import router as bulk_router
 from app.shared.config import settings
 from app.shared.deps import get_db, verify_csrf, verify_session
-from fastapi import Depends, Request
-from fastapi.testclient import TestClient
-from openpyxl import load_workbook
-from sqlalchemy.orm import Session
 from tests.features.test_crud_workbook_flow import build_test_app, topic, word
 
 

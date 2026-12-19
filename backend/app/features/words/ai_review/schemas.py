@@ -1,40 +1,14 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field
 
-from app.features.words.constants import (
-    COUNTABILITY_VALUES,
-    KNOWLEDGE_LEVEL_MAX,
-    KNOWLEDGE_LEVEL_MIN,
-    PART_OF_SPEECH_VALUES,
-    WORD_TERM_MAX_LEN,
-    CefrLevel,
-    KnowledgeLevel,
-    WordRegister,
-)
+from app.features.words.ai_word_schemas import AiWordContent
+from app.features.words.constants import WORD_TERM_MAX_LEN
 
 SCHEMA_VERSION = "lexora.ai-review.v1"
-JsonEntry = Annotated[str, Field(min_length=1, max_length=1000)]
-
-
-def _clean_entries(values: list[str] | None) -> list[str] | None:
-    if values is None:
-        return None
-    result: list[str] = []
-    seen: set[str] = set()
-    for raw in values:
-        value = raw.strip()
-        if not value:
-            continue
-        key = value.casefold()
-        if key in seen:
-            continue
-        seen.add(key)
-        result.append(value)
-    return result
 
 
 class AiReviewTopic(BaseModel):
@@ -91,48 +65,9 @@ class AiReviewExportResponse(BaseModel):
     words: list[AiReviewWord]
 
 
-class AiReviewImportWord(BaseModel):
+class AiReviewImportWord(AiWordContent):
     id: int = Field(gt=0)
     term: str = Field(min_length=1, max_length=WORD_TERM_MAX_LEN)
-    translation_entries: list[JsonEntry] | None = Field(default=None, max_length=20)
-    pattern: str | None = Field(default=None, max_length=2000)
-    example_entries: list[JsonEntry] | None = Field(default=None, max_length=20)
-    countability: str | None = None
-    part_of_speech: str | None = None
-    cefr_level: CefrLevel | None = None
-    register: WordRegister | None = None
-    frequency_rank: int | None = Field(default=None, ge=1)
-    definition: str | None = None
-    synonym_entries: list[JsonEntry] | None = Field(default=None, max_length=20)
-    antonym_entries: list[JsonEntry] | None = Field(default=None, max_length=20)
-    collocation_entries: list[JsonEntry] | None = Field(default=None, max_length=20)
-    notes: str | None = Field(default=None, max_length=4000)
-    knowledge_level: KnowledgeLevel | None = Field(default=None, ge=KNOWLEDGE_LEVEL_MIN, le=KNOWLEDGE_LEVEL_MAX)
-
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-
-    @field_validator("countability")
-    @classmethod
-    def validate_countability(cls, value: str | None) -> str | None:
-        if value in (None, ""):
-            return None
-        if value not in COUNTABILITY_VALUES:
-            raise ValueError(f"countability must be one of: {', '.join(COUNTABILITY_VALUES)}")
-        return value
-
-    @field_validator("part_of_speech")
-    @classmethod
-    def validate_part_of_speech(cls, value: str | None) -> str | None:
-        if value in (None, ""):
-            return None
-        if value not in PART_OF_SPEECH_VALUES:
-            raise ValueError(f"part_of_speech must be one of: {', '.join(PART_OF_SPEECH_VALUES)}")
-        return value
-
-    @field_validator("translation_entries", "example_entries", "synonym_entries", "antonym_entries", "collocation_entries")
-    @classmethod
-    def clean_entries(cls, value: list[str] | None) -> list[str] | None:
-        return _clean_entries(value)
 
 
 class AiReviewImportRequest(BaseModel):

@@ -3,8 +3,8 @@ from typing import cast
 import pytest
 from pydantic import ValidationError
 
-from app.features.words.constants import PROGRESS_SOURCE_JSON_IMPORT
 from app.features.words.ai_review.schemas import AiReviewImportRequest, AiReviewImportWord
+from app.features.words.constants import PROGRESS_SOURCE_JSON_IMPORT
 from app.features.words.schemas import WordUpdate
 
 

@@ -3,7 +3,6 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-
 FEATURES_DIR = Path(__file__).resolve().parents[1] / "app" / "features"
 DISALLOWED_CROSS_FEATURE_MODULES = {"repository", "service", "domain", "repository_queries"}
 

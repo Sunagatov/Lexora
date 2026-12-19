@@ -1,5 +1,5 @@
 import {displayTranslations, languagePreferences} from '@/features/languages/api'
-import {filterAndSort} from '@/features/words/model/wordDomain'
+import {filterAndSort, filterWords} from '@/features/words/model/wordDomain'
 import type {Word} from '@/features/words/types/wordTypes'
 import type {FilterOptions} from '@/features/words/model/wordDomain'
 import type {Replica} from './types'
@@ -9,36 +9,50 @@ export function scopedReplica(replica: Replica): Replica {
   return {...replica, words: replica.words.filter(inLanguage), topics: replica.topics.filter(inLanguage)}
 }
 
-export function subtree(replica: Replica, root: number): number[] {
-  const ids = new Set<number>()
-  const visit = (id: number) => {
-    if (ids.has(id)) return
-    if (!replica.topics.some(t => t.id === id && !t.deleted_at && inLanguage(t))) return
-    ids.add(id)
-    replica.topics.filter(t => t.parent_topic_id === id && !t.deleted_at).forEach(t => visit(t.id))
+// Traverse overlapping subtrees once, including any partially synced parent links.
+function descendants(parents: Map<number, number | null>, roots: number[]) {
+  const children = new Map<number, number[]>()
+  for (const [id, parent] of parents) {
+    if (parent == null) continue
+    if (!children.has(parent)) children.set(parent, [])
+    children.get(parent)!.push(id)
   }
-  visit(root)
-  return [...ids]
+  const ids = new Set<number>()
+  const pending = [...roots]
+  while (pending.length) {
+    const id = pending.pop()!
+    if (ids.has(id) || !parents.has(id)) continue
+    ids.add(id)
+    for (const child of children.get(id) ?? []) pending.push(child)
+  }
+  return ids
+}
+
+function activeParents(replica: Replica) {
+  return new Map(replica.topics.filter(t => !t.deleted_at && inLanguage(t)).map(t => [t.id, t.parent_topic_id ?? null]))
 }
 
 export function activeTopicIds(replica: Replica) {
-  return new Set(replica.topics.filter(t => !t.deleted_at).map(t => t.id))
+  return new Set(activeParents(replica).keys())
 }
 
 export function visibleWord(replica: Replica, word: Word, topicIds = activeTopicIds(replica)): Word {
   return {...word, topic_ids: word.topic_ids.filter(id => topicIds.has(id))}
 }
 
-function matchingWords(replica: Replica, params: URLSearchParams) {
-  let words = replica.words.filter(w => !w.deleted_at && inLanguage(w)).map(w => displayTranslations(visibleWord(replica, w)) as Word)
-  if (params.get('favorites_only') === 'true') words = words.filter(word => word.is_favorite)
+function matchingWords(replica: Replica, params: URLSearchParams, select = filterAndSort) {
+  const parents = activeParents(replica)
+  const visible = new Set(parents.keys())
   const root = Number(params.get('topic_id'))
-  if (root) {
-    const ids = subtree(replica, root)
-    words = words.filter(w => w.topic_ids.some(id => ids.includes(id)))
-  }
-  const topicIds = params.getAll('topic_ids').flatMap(id => subtree(replica, Number(id)))
-  if (params.has('topic_ids') && !topicIds.length) words = []
+  const scope = root ? descendants(parents, [root]) : null
+  const selected = params.getAll('topic_ids').map(Number)
+  const topicIds = selected.length ? [...descendants(parents, selected)] : []
+  if (selected.length && !topicIds.length) return []
+  const favorites = params.get('favorites_only') === 'true'
+  const words = replica.words
+    .filter(w => !w.deleted_at && inLanguage(w) && (!favorites || w.is_favorite)
+      && (!scope || w.topic_ids.some(id => scope.has(id))))
+    .map(w => displayTranslations(visibleWord(replica, w, visible)) as Word)
   const sort = params.get('sort') ?? 'term-asc'
   const options = {
     search: params.get('search') ?? '',
@@ -50,11 +64,11 @@ function matchingWords(replica: Replica, params: URLSearchParams) {
     ...(params.has('then_sort') ? {thenSortBy: params.get('then_sort') === 'none' ? null : params.get('then_sort')} : {}),
     topicIds, frozenIds: null,
   } as FilterOptions
-  return filterAndSort(words, options)
+  return select(words, options)
 }
 
 export function wordSummary(replica: Replica, params: URLSearchParams) {
-  const words = matchingWords(replica, params)
+  const words = matchingWords(replica, params, filterWords)
   const level_counts: Record<number, number> = {}
   words.forEach(word => {
     const level = word.knowledge_level ?? 0
@@ -72,14 +86,36 @@ export function listWords(replica: Replica, params: URLSearchParams) {
 }
 
 export function sidebarStats(replica: Replica) {
-  const words = replica.words.filter(w => !w.deleted_at && inLanguage(w))
+  const parents = activeParents(replica)
   const topic_counts: Record<number, number> = {}, topic_progress: Record<number, number> = {}
-  replica.topics.filter(t => !t.deleted_at && inLanguage(t)).forEach(topic => {
-    const ids = subtree(replica, topic.id)
-    const matching = words.filter(w => w.topic_ids.some(id => ids.includes(id)))
-    topic_counts[topic.id] = matching.length
-    const learning = matching.filter(w => w.knowledge_level && [1, 3, 4].includes(w.knowledge_level))
-    topic_progress[topic.id] = learning.length ? Math.round(learning.reduce((sum, w) => sum + (w.knowledge_level! - 1), 0) * 100 / (3 * learning.length)) : 0
-  })
-  return {total_words: words.length, topic_counts, topic_progress}
+  const learning = new Map<number, {points: number; count: number}>()
+  for (const id of parents.keys()) topic_counts[id] = 0
+  let total_words = 0
+  for (const word of replica.words) {
+    if (word.deleted_at || !inLanguage(word)) continue
+    total_words++
+    // A shared word contributes once to each ancestor, even in a cyclic offline copy.
+    const seen = new Set<number>()
+    for (const topicId of word.topic_ids) {
+      let id: number | null = topicId
+      while (id !== null && parents.has(id) && !seen.has(id)) {
+        seen.add(id)
+        topic_counts[id]++
+        const level = word.knowledge_level
+        if (level === 1 || level === 3 || level === 4) {
+          const score = learning.get(id) ?? {points: 0, count: 0}
+          score.points += level - 1
+          score.count++
+          learning.set(id, score)
+        }
+        id = parents.get(id) ?? null
+      }
+    }
+  }
+  for (const [id, score] of learning) {
+    const percent = score.points * 100 / (3 * score.count)
+    // Python rounds exact ties to the nearest even percentage.
+    topic_progress[id] = percent % 2 === 0.5 ? Math.floor(percent) : Math.round(percent)
+  }
+  return {total_words, topic_counts, topic_progress}
 }

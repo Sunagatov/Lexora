@@ -157,7 +157,9 @@ changes are unsynced; offline sign-out also schedules server logout on reconnect
 
 The service worker caches only the built app shell and static assets, never auth
 or API responses. Navigations try the network before the cached shell, preserving
-normal release freshness. HTTPS (or localhost), IndexedDB, service workers and
+normal release freshness. On activation the worker retains the current shell and
+one previous shell so open tabs can still fetch their original static assets.
+HTTPS (or localhost), IndexedDB, service workers and
 Web Locks are required. Browser storage can be evicted; the offline dialog offers
 a password-encrypted `.lexora-backup` file for library recovery and pending
 operations. Older JSON backups are still readable.
@@ -167,8 +169,9 @@ The protected `GET /api/stats/learning/offline-practice` also supplies the catal
 identity, recall attempts across learning and translation languages, and recent
 Mix review dates. Recall history and queued answers remain available for sync;
 answers for locally created words upload after their server IDs are assigned. In saved
-mode, New set generates a stable device-local random set of up to 200 active,
-non-Parked words; its completion state stays on that device. Word ratings
+mode, New set draws from active words in the selected library using the saved
+mix size, levels, CEFR filters, cooldown and topic balance. Completion stays
+on that device. Word ratings
 still sync to the server with their original recorded time. Mix rating history
 contributes to the shared repeat cooldown. On iOS, single-word ratings and
 favorites write the changed word and the queue, and practice completion writes
@@ -229,7 +232,11 @@ after successful online verification and ends when a session rejection is observ
   future timestamps while the server clock catches up.
 - `GET /api/stats/learning/recall/due` returns up to ten active, translated, non-Parked cards.
   Daily practice in Daily Word Mix uses this route online or the saved library and local
-  attempts when available. Within each learning and translation language pair, replay
+  attempts when available. Pending answers also affect the online deck after
+  an upload failure. A missing offline copy produces a retryable error.
+  Practice and library coverage require nonblank translations in the selected
+  language. Definition coverage uses the same language as the word list.
+  Within each learning and translation language pair, replay
   chronological outcomes with FSRS-6 defaults (90% retention, Good/Again, no fuzz or
   learning steps). Missed cards that are due take precedence, then other due cards,
   then new Weak or unrated cards. The minimum gap is one day. The next review time
@@ -292,7 +299,7 @@ Take a full recoverable database backup before applying: schema downgrade cannot
 separate merged ratings. Restore the backup to recover the original distinction.
 Deploy backend/migration and frontend together; keep the old image for rollback.
 
-- `GET /api/words` — paginated list with optional `topic_id`, `search`, `pos`, `cefr`, `level`, `completeness`, and `sort` (term/level/CEFR ascending or descending, newest, oldest). Default API sort remains `term-asc`; `level-asc` orders by knowledge, then A1–C2, term, and ID before pagination. Parked/unrated words follow Weak, Okay and Strong. Search includes term, translation, definition, example, pattern, notes, and verb forms.
+- `GET /api/words` — paginated list with optional `topic_id`, `search`, `pos`, `cefr`, `level`, `completeness`, and `sort` (term/level/CEFR ascending or descending, newest, oldest). Default API sort remains `term-asc`; `level-asc` orders by knowledge, then A1–C2, term, and ID before pagination. Parked/unrated words follow Weak, Okay and Strong. Search includes term, translation, definition, example, transliteration, pattern, notes and verb forms. Filter grammatical labels with `pos` or `positions`. Favorites combine with single-topic and multiple-topic filters. A complete word needs a part of speech, readable definition and translation in the selected translation language, and at least one nonblank example.
 - `GET /api/words/summary` — filtered `total`, `scope_total` and `level_counts`, excluding deleted words and counting each word once regardless of its topics. Accepts the same search, knowledge, POS, CEFR, topic/subtree, completeness and Favorites filters as the word list; without filters it covers the selected language's whole library. Both totals cover the matching scope. Level key `0` represents unrated words.
 
 `GET /api/words` also accepts repeated `levels`, `positions`, `cefr_levels`, and
@@ -309,7 +316,11 @@ of every matching Word ID in the same sort order. Main/bulk list navigation keep
 this snapshot across rating changes, so Prev/Next cannot skip unseen words when
 live filter membership or sorting changes. Full word content stays paginated.
 Saved offline lists provide the same optional field from their local copy.
-Word edit forms send only fields changed from their initial draft. Untouched
+Word creates and edits reject unknown parts of speech, duplicate confusable
+entries, nonpositive topic IDs and overlong IPA, URL or verb form values with
+`422`. Existing links to synonyms, antonyms and confusable words survive list
+reordering. An edit that reaches the server after a word moves to Trash returns
+`404`. Word edit forms send only fields changed from their initial draft. Untouched
 ratings and content are omitted; no-op saves do not create offline operations.
 The editor and local offline changes reject non-integer/non-positive frequency
 ranks before queuing an operation. Unknown/deleted topic filters match no local
@@ -319,8 +330,9 @@ topic creation before enabling Save or accepting keyboard submission.
 - `PATCH /api/words/batch` — atomically changes ratings and/or topic links for
   selected words. Rating changes record normal manual review events; unchanged
   ratings do not add events. Topic IDs must exist outside Trash, and each affected
-  word must retain an active topic. Invalid topic changes return `400` before any
-  batch changes are saved. The bulk screen preserves selection during rating-only
+  word must retain an active topic. Empty actions, invalid IDs and conflicting
+  add/remove requests return `422`. Missing or trashed topics and attempts to
+  remove the last active topic return `400` before any batch changes are saved. The bulk screen preserves selection during rating-only
   updates and prevents overlapping individual/bulk saves for the same word.
 - `GET /api/words/export/xlsx` — topic workbook; `layout=flat` exports one row per Word ID.
 - `GET /api/words/import/xlsx/template` — blank flat workbook with current topics.
@@ -373,6 +385,10 @@ All current curation docs should use schema `lexora.ai-curation.v2`.
 - `POST /api/ai-curation/import` — dry-run or apply v2 curation payload.
 
 Export query params include `lean`, `needs_examples_only`, `page`, and `page_size`.
+Both AI formats restrict word reads to the selected learning library and source
+subtree. Imports take the word writer lock before checking exported timestamps.
+The full v2 format supports `pronunciation_ipa` on export, create and update.
+See [AI curation workflow](ai-curation-workflow.md) for request limits and examples.
 
 ## Trash
 

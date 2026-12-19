@@ -1,5 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy.orm import Session
+from fastapi import APIRouter, HTTPException, status
 
 from app.features.topics.exceptions import InvalidTopicParentError, TopicNameConflictError
 from app.features.topics.schemas import TopicResponse
@@ -15,23 +14,23 @@ from app.features.trash.service import (
 )
 from app.features.words.exceptions import DuplicateWordInTopicError
 from app.features.words.schemas import WordResponse
-from app.shared.deps import get_db
+from app.shared.deps import Database
 
 router = APIRouter(prefix="/api/trash", tags=["trash"])
 
 
 @router.get("/words", response_model=list[WordResponse])
-def list_deleted_words(db: Session = Depends(get_db)) -> list[WordResponse]:
+def list_deleted_words(db: Database) -> list[WordResponse]:
     return [WordResponse.from_word(w) for w in list_deleted_words_in_trash(db)]
 
 
 @router.get("/topics", response_model=list[TopicResponse])
-def list_deleted_topics(db: Session = Depends(get_db)) -> list[TopicResponse]:
+def list_deleted_topics(db: Database) -> list[TopicResponse]:
     return [TopicResponse.model_validate(topic) for topic in list_deleted_topics_in_trash(db)]
 
 
 @router.post("/words/{word_id}/restore", response_model=WordResponse)
-def restore_word_route(word_id: int, db: Session = Depends(get_db)) -> WordResponse:
+def restore_word_route(word_id: int, db: Database) -> WordResponse:
     try:
         return WordResponse.from_word(restore_word_from_trash(db, word_id))
     except DeletedWordNotFoundError:
@@ -46,7 +45,7 @@ def restore_word_route(word_id: int, db: Session = Depends(get_db)) -> WordRespo
 
 
 @router.post("/topics/{topic_id}/restore", response_model=TopicResponse)
-def restore_topic_route(topic_id: int, restore_words: bool = False, db: Session = Depends(get_db)) -> TopicResponse:
+def restore_topic_route(topic_id: int, db: Database, restore_words: bool = False) -> TopicResponse:
     try:
         return TopicResponse.model_validate(restore_topic_from_trash(db, topic_id, restore_words=restore_words))
     except DeletedTopicNotFoundError:
@@ -60,6 +59,6 @@ def restore_topic_route(topic_id: int, restore_words: bool = False, db: Session 
 
 
 @router.delete("/purge", status_code=status.HTTP_204_NO_CONTENT)
-def purge_expired(db: Session = Depends(get_db), force: bool = False) -> None:
+def purge_expired(db: Database, force: bool = False) -> None:
     """Hard-delete trashed items. With force=true deletes all; otherwise only items older than retention days."""
     purge_trash(db, force=force)

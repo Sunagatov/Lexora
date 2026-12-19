@@ -1,12 +1,12 @@
 from io import BytesIO
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy.orm import Session
 
+from app.features.languages.catalog import learning_language
 from app.features.words.workbook.flat import build_flat_workbook
 from app.features.words.workbook.format import MAX_WORKBOOK_BYTES, InvalidWorkbookError
 from app.features.words.workbook.import_batches import (
@@ -16,10 +16,9 @@ from app.features.words.workbook.import_batches import (
     recovery_record,
 )
 from app.features.words.workbook.import_source import read_import_source
-from app.shared.deps import get_db
+from app.shared.deps import Database
 
 router = APIRouter()
-Database = Annotated[Session, Depends(get_db)]
 
 
 @router.post("/import/xlsx/preview")
@@ -33,7 +32,9 @@ async def preview_workbook(
         if not file.filename or not file.filename.lower().endswith(".xlsx"):
             raise InvalidWorkbookError("Please upload a .xlsx workbook")
         content = await file.read(MAX_WORKBOOK_BYTES + 1)
-        source = await run_in_threadpool(read_import_source, content)
+        source = await run_in_threadpool(
+            read_import_source, content, language=learning_language(db)
+        )
         return await run_in_threadpool(
             preview_import, db, source, mode=mode, minimum_translations=minimum_translations
         )

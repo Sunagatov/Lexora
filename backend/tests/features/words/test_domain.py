@@ -1,9 +1,8 @@
+from types import SimpleNamespace
+from typing import cast
 from unittest.mock import MagicMock
 
 import pytest
-
-from types import SimpleNamespace
-from typing import cast
 
 from app.features.words.domain import (
     assert_no_duplicate_word,

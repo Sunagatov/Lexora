@@ -5,9 +5,9 @@ import pytest
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
-from app.features.trash import router as trash_router
 from app.features.topics.model import Topic
 from app.features.topics.service import InvalidTopicParentError, TopicNameConflictError
+from app.features.trash import router as trash_router
 
 
 def test_restore_word_route_raises_404_when_deleted_word_is_missing(monkeypatch) -> None:

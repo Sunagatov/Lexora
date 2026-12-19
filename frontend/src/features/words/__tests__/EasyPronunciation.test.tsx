@@ -11,7 +11,7 @@ beforeEach(() => {
   setPronunciationPreferences({})
   vi.mocked(usePreferences).mockReturnValue(DEFAULT_PREFERENCES)
 })
-afterEach(() => setPronunciationPreferences({}))
+afterEach(() => { act(() => setPronunciationPreferences({})) })
 const word = {language: 'en', pronunciation_ipa: '/ˈpeɪʃənt/', pronunciation_easy: null} as Word
 
 it('renders existing English IPA by default with the correct notation metadata', () => {

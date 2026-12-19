@@ -24,7 +24,7 @@ function checkWord(replica: Replica, word: OfflineWord, original?: OfflineWord) 
     || word.topic_ids.length !== original.topic_ids.length || word.topic_ids.some(id => !original.topic_ids.includes(id))
   if (identityChanged) {
     const duplicate = replica.words.find(w => w.id !== word.id && w.language === word.language && normalized(w.term) === normalized(word.term)
-      && ((!original && !word.part_of_speech) || (w.language === word.language && w.part_of_speech === word.part_of_speech)))
+      && ((!original && !word.part_of_speech) || w.part_of_speech === word.part_of_speech))
     if (duplicate) fail(duplicate.deleted_at ? 'This word is in Trash. Restore it instead.' : 'This word already exists in your library. Add it to the topic instead.')
   }
 }
@@ -150,7 +150,7 @@ export function changeItem(replica: Replica, entity: Change['entity'], action: C
       word.translation_groups = {...(word.translation_groups ?? {ru: currentTranslations}), [target]: data.translation_entries as string[]}
       word.translation_entries = word.translation_groups.ru ?? []
     }
-    word.example_count = word.example_entries.length
+    word.example_count = word.example_entries.filter(value => value.trim()).length
     word.example_status = word.example_count >= 3 ? 'complete' : word.example_count ? 'partial' : 'missing'
     word.needs_example_enrichment = word.example_count < 3
   } else {

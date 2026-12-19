@@ -237,4 +237,4 @@ class Word(Base):
 
 
 # Register word progress ORM models so Word.progress_events resolves even in isolated imports.
-from app.features.words.progress import WordProgressEvent  # noqa: F401,E402
+from app.features.words.progress import WordProgressEvent  # noqa: F401

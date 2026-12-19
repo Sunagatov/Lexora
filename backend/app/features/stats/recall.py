@@ -27,8 +27,8 @@ from app.features.offline.cursor import read_catalog_cursor
 from app.features.smart_review.selection import recent_mix_reviews
 from app.features.stats.recall_model import RecallAttempt
 from app.features.stats.scheduling import Memory, review
-from app.features.words.api import with_word_details
-from app.features.words.model import Word, WordTranslation
+from app.features.words.api import has_word_translation, with_word_details
+from app.features.words.model import Word
 from app.features.words.schemas import WordResponse
 
 PRACTICE_SIZE = 10
@@ -200,7 +200,7 @@ def get_due_recall_words(db: Session) -> list[WordResponse]:
         Word.deleted_at.is_(None),
         Word.is_active.is_(True),
         or_(Word.knowledge_level.is_(None), Word.knowledge_level != 5),
-        Word.translation_items.any(WordTranslation.language == target),
+        has_word_translation(target),
     )
     recall_scope = (
         RecallAttempt.language == language,

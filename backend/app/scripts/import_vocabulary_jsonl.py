@@ -11,9 +11,9 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
-from app.shared.db import SessionLocal
 from app.features.words.bulk.service import bulk_import
-from app.features.words.schemas import WordBulkCreate, WordInput, VerbFormData
+from app.features.words.schemas import VerbFormData, WordBulkCreate, WordInput
+from app.shared.db import SessionLocal
 
 
 def load_jsonl(path: Path) -> list[dict]:

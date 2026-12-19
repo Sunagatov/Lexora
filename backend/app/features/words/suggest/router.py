@@ -1,24 +1,23 @@
 from __future__ import annotations
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy.orm import Session
+from fastapi import APIRouter, HTTPException, status
 
-from app.shared.deps import get_db
-from app.features.words.suggest.schemas import SuggestTopicRequest, SuggestTopicResponse
 from app.features.words.suggest.exceptions import (
     AiMalformedResponseError,
     AiNotConfiguredError,
     AiUnknownTopicError,
     NoTopicsError,
 )
+from app.features.words.suggest.schemas import SuggestTopicRequest, SuggestTopicResponse
 from app.features.words.suggest.service import suggest_topic_for_word
+from app.shared.deps import Database
 
 router = APIRouter(prefix="/api/words", tags=["words"])
 
 
 @router.post("/suggest-topic", response_model=SuggestTopicResponse)
-async def suggest_topic(payload: SuggestTopicRequest, db: Session = Depends(get_db)) -> SuggestTopicResponse:
+async def suggest_topic(payload: SuggestTopicRequest, db: Database) -> SuggestTopicResponse:
     try:
         topic_name = await suggest_topic_for_word(db, payload.term, payload.translation)
     except AiNotConfiguredError:

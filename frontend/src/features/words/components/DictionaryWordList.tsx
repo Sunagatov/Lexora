@@ -79,7 +79,7 @@ function DictionaryRow({word, wordList, fromTopicSlug, reviewMode = false, expan
     style={{'--swipe-x': `${offset}px`} as CSSProperties}>
     <div className="dictionary-row-summary">
       <button type="button" className="dictionary-row-disclosure" data-word-swipe-summary
-        aria-expanded={expanded} aria-controls={panelId} onClick={onToggle}>
+        aria-expanded={expanded} aria-controls={panelId} aria-description={`Knowledge level: ${levelLabel}`} onClick={onToggle}>
         <span className="dictionary-row-title">
           <strong><bdi lang={word.language} dir={word.language === 'ar' ? 'rtl' : 'ltr'}>{word.term}</bdi></strong>
           {' '}<EasyPronunciation word={word} />
@@ -93,7 +93,7 @@ function DictionaryRow({word, wordList, fromTopicSlug, reviewMode = false, expan
           {isSpeaking ? <path d="M11 6.5a2.5 2.5 0 0 1 0 3"/> : <path d="M12.2 5.2a4 4 0 0 1 0 5.6"/>}
         </svg>
       </button>
-      <span className={`dictionary-level-dot ${lc}`} role="img" aria-label={`Knowledge level: ${levelLabel}`} />
+      <FavoriteButton word={word} />
     </div>
     {!slide && offset !== 0 && <span className="dictionary-swipe-feedback" aria-hidden="true">
       {offset > 0 ? 'Strong →' : '← Parked'}
@@ -110,10 +110,7 @@ function DictionaryRow({word, wordList, fromTopicSlug, reviewMode = false, expan
           {levelLabel}
           <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><polyline points="2,3.5 5,6.5 8,3.5" /></svg>
         </button>
-        <span className="dictionary-row-secondary-actions">
-          <FavoriteButton word={word} />
-          <WordActionsMenu word={word} wordList={wordList} fromTopicSlug={fromTopicSlug} disabled={pending} />
-        </span>
+        <WordActionsMenu word={word} wordList={wordList} fromTopicSlug={fromTopicSlug} disabled={pending} />
       </div>
       {word.definition && <p className="dictionary-definition">{word.definition}</p>}
       {translations.map(([language, entries]) => entries.length > 0 && <p key={language} lang={language} className="dictionary-translations">{entries.join(' · ')}</p>)}

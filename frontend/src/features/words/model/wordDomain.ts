@@ -99,7 +99,9 @@ const CEFR_ORDER: Record<string, number> = {A1: 1, A2: 2, B1: 3, B2: 4, C1: 5, C
 function cefrKey(level: string | null): number { return level ? (CEFR_ORDER[level] ?? 99) : 99 }
 
 function isComplete(w: Word): boolean {
-  return !!(w.definition && w.translation_entries.length > 0 && w.example_entries.length > 0 && w.part_of_speech)
+  return !!(w.definition?.trim() && w.part_of_speech
+    && w.translation_entries.some(value => value.trim())
+    && w.example_entries.some(value => value.trim()))
 }
 
 export type FilterOptions = {
@@ -114,12 +116,9 @@ export type FilterOptions = {
   frozenIds: number[] | null
 }
 
-export function filterAndSort(
-  words: Word[],
-  opts: FilterOptions,
-): Word[] {
-  const {search, levelFilter, posFilter, cefrFilter, completeness, sortBy, frozenIds, topicIds = []} = opts
-  const thenSortBy = opts.thenSortBy === undefined ? parseSecondarySort(null, sortBy) : opts.thenSortBy
+export function filterWords(words: Word[], opts: FilterOptions): Word[] {
+  const {search, levelFilter, posFilter, cefrFilter, completeness, frozenIds, topicIds = []} = opts
+  const topics = topicIds.length ? new Set(topicIds) : null
   const levels = selectedValues(levelFilter)
   const positions = selectedValues(posFilter)
   const cefrs = selectedValues(cefrFilter)
@@ -127,20 +126,26 @@ export function filterAndSort(
   const pinyinNeedle = pinyinSearchKey(needle)
   const frozenSet = frozenIds ? new Set(frozenIds) : null
 
-  const result = words.filter((w) => {
+  return words.filter((w) => {
     if (levels.length && !levels.includes(w.knowledge_level as WordKnowledgeLevel) && !frozenSet?.has(w.id)) return false
     if (positions.length && !positions.includes(w.part_of_speech as PosValue) && !frozenSet?.has(w.id)) return false
     if (cefrs.length && !cefrs.includes(w.cefr_level as CefrLevel) && !frozenSet?.has(w.id)) return false
-    if (topicIds.length && !w.topic_ids.some(id => topicIds.includes(id))) return false
+    if (topics && !w.topic_ids.some(id => topics.has(id))) return false
     if (completeness === 'complete' && !isComplete(w)) return false
     if (completeness === 'incomplete' && isComplete(w)) return false
     if (!needle) return true
     if (w.language === 'zh' && /^[a-z]+$/.test(pinyinNeedle) && pinyinSearchKey(w.transliteration ?? '').includes(pinyinNeedle)) return true
     const matches = (value?: string | null) => value?.toLowerCase().trim().includes(needle)
     return !!(w.translation_entries?.some(matches) || w.example_entries?.some(matches)
-      || [w.term, w.transliteration, w.part_of_speech, w.pattern, w.notes, w.definition,
+      || [w.term, w.transliteration, w.pattern, w.notes, w.definition,
         w.verb_form?.past_simple, w.verb_form?.past_participle].some(matches))
   })
+}
+
+export function filterAndSort(words: Word[], opts: FilterOptions): Word[] {
+  const result = filterWords(words, opts)
+  const {sortBy, frozenIds} = opts
+  const thenSortBy = opts.thenSortBy === undefined ? parseSecondarySort(null, sortBy) : opts.thenSortBy
 
   function compare(a: Word, b: Word, sort: SortOption): number {
     switch (sort) {

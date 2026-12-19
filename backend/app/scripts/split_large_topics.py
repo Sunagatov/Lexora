@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -54,7 +54,7 @@ def main() -> None:
         sys.exit("Error: PROD_PASSWORD env var is required")
 
     artifacts_root = Path(args.artifacts_dir)
-    run_stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    run_stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
 
     with httpx.Client(timeout=120) as http:
         print(f"Logging in to {args.prod_url} ...")

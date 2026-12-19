@@ -1,5 +1,6 @@
 import {PronounceButton} from '@/features/words/components/PronounceButton'
 import {contextQuestion, normalizedAnswer} from '../model/context'
+import {PRACTICE_SIZE} from '../model/scheduling'
 import './practice.css'
 import {useEffect, useRef, useState} from 'react'
 import type {Word} from '@/features/words/types/wordTypes'
@@ -12,7 +13,7 @@ export function RecallPractice({words, onClose, recordOutcome}: {
   onClose: () => void
   recordOutcome: (wordId: number, recalled: boolean, occurredAt: string) => Promise<void>
 }) {
-  const cards = words.filter(word => word.translation_entries.length > 0).slice(0, 10)
+  const cards = words.filter(word => word.translation_entries.length > 0).slice(0, PRACTICE_SIZE)
   const [score, setScore] = useState({completed: 0, recalled: 0})
   const [revealed, setRevealed] = useState(false)
   const [mode, setMode] = useState('Recall')

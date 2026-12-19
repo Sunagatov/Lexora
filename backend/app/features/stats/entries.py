@@ -7,10 +7,10 @@ from sqlalchemy.orm import Session
 from app.features.languages.catalog import learning_language, translation_language
 from app.features.stats.schemas import StatsEntry, StatsEntryPage
 from app.features.topics.model import Topic
-from app.features.words.api import with_word_details
+from app.features.words.api import has_word_translation, readable_example_count, with_word_details
 from app.features.words.constants import STUDY_PROGRESS_SOURCES
 from app.features.words.enrichment import EXAMPLE_TARGET_COUNT
-from app.features.words.model import Word, WordExample, WordTranslation, word_topics
+from app.features.words.model import Word, word_topics
 from app.features.words.progress import WordProgressEvent
 from app.features.words.schemas import WordResponse
 
@@ -39,12 +39,9 @@ def list_library_gap(db: Session, gap: LibraryGap, page: int) -> StatsEntryPage:
     stmt = _active_entries(db)
     match gap:
         case "translation":
-            predicate = ~Word.translation_items.any(WordTranslation.language == translation_language(db))
-        case "no-examples":
-            predicate = ~Word.example_items.any()
-        case "needs-examples":
-            count = select(func.count()).where(WordExample.word_id == Word.id).scalar_subquery()
-            predicate = count < EXAMPLE_TARGET_COUNT
+            predicate = ~has_word_translation(translation_language(db))
+        case "no-examples" | "needs-examples":
+            predicate = readable_example_count() < (1 if gap == "no-examples" else EXAMPLE_TARGET_COUNT)
         case "no-topic" | "multiple-topics":
             count = (
                 select(func.count()).select_from(word_topics)
@@ -102,7 +99,7 @@ def load_revisit_practice(db: Session, group: RevisitGroup, page: int) -> list[W
     )
     words = db.scalars(with_word_details(
         select(Word)
-        .where(Word.id.in_(review_ids), Word.translation_items.any(WordTranslation.language == target))
+        .where(Word.id.in_(review_ids), has_word_translation(target))
         .order_by(func.lower(Word.term), Word.id)
         .limit(10)
     ))

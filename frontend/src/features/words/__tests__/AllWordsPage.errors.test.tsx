@@ -38,6 +38,13 @@ beforeEach(() => {
   vi.mocked(fetchWordKnowledgeSummary).mockResolvedValue({total: 1, scope_total: 1, level_counts: {3: 1}})
 })
 
+it('places the desktop Favorites control at the right edge after the level', async () => {
+  render(<AllWordsPage />, {wrapper: Wrapper})
+  const level = await screen.findByRole('button', {name: 'Okay'})
+  const heart = screen.getByRole('button', {name: 'Add alpha to Favorites'})
+  expect(within(level.closest('td')!).getAllByRole('button')).toEqual([level, heart])
+})
+
 it('renders dictionary rows at tablet widths where CSS hides the table', async () => {
   const mediaQuery = window.matchMedia('(max-width: 860px)')
   vi.spyOn(window, 'matchMedia').mockImplementation(query => ({
@@ -153,7 +160,7 @@ it.each([false, true])('keeps each word locked until its own rating save finishe
   await waitFor(() => expect(updateWordKnowledgeLevel).toHaveBeenCalledWith(bravo.id, 4, 'manual'))
   await act(async () => { finishBravo({...bravo, knowledge_level: 4}) })
   expect((alphaRating as HTMLButtonElement).disabled).toBe(true)
-  if (mobile) expect(within(rows[1]).getByRole('img', {name: 'Knowledge level: Strong'})).toBeTruthy()
+  if (mobile) expect(rows[1].querySelector('.dictionary-row-disclosure')?.getAttribute('aria-description')).toBe('Knowledge level: Strong')
   else expect((within(rows[1]).getByRole('button', {name: 'Strong'}) as HTMLButtonElement).disabled).toBe(false)
   fireEvent.click(alphaRating)
   expect(screen.queryByRole('group', {name: 'Knowledge level'})).toBeNull()

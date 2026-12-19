@@ -2,7 +2,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from app.features.words.constants import CEFR_LEVELS, REGISTER_VALUES, WORD_TERM_MAX_LEN, normalize_knowledge_level
+from app.features.words.constants import (
+    CEFR_LEVELS,
+    REGISTER_VALUES,
+    WORD_TERM_MAX_LEN,
+    normalize_knowledge_level,
+)
 from app.features.words.workbook.cells import (
     _read_optional_int,
     _read_str,

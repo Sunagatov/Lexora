@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
@@ -13,7 +13,7 @@ from app.features.smart_review.service import (
 )
 from app.features.words.model import Word
 from app.shared.config import settings
-from app.shared.deps import get_db
+from app.shared.deps import Database
 
 router = APIRouter(prefix="/api/smart-review", tags=["smart-review"])
 
@@ -38,7 +38,7 @@ def _load_queue(db: Session, queue_id: int) -> StudyQueue | None:
 
 
 @router.get("", response_model=StudyQueueResponse)
-def get_active_queue(db: Session = Depends(get_db)) -> StudyQueueResponse:
+def get_active_queue(db: Database) -> StudyQueueResponse:
     queue = get_or_create_active_queue(db)
     if queue is None:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Smart Review is disabled")
@@ -49,7 +49,7 @@ def get_active_queue(db: Session = Depends(get_db)) -> StudyQueueResponse:
 
 
 @router.post("/refresh", response_model=StudyQueueResponse)
-def refresh_queue(db: Session = Depends(get_db)) -> StudyQueueResponse:
+def refresh_queue(db: Database) -> StudyQueueResponse:
     """Discard the current queue and generate a fresh one."""
     if not settings.smart_review_enabled:
         raise HTTPException(
@@ -64,7 +64,7 @@ def refresh_queue(db: Session = Depends(get_db)) -> StudyQueueResponse:
 
 
 @router.post("/items/{item_id}/complete", response_model=StudyQueueResponse | ReviewCompletionResponse)
-def complete_item(item_id: int, db: Session = Depends(get_db), compact: bool = False) -> StudyQueueResponse | ReviewCompletionResponse:
+def complete_item(item_id: int, db: Database, compact: bool = False) -> StudyQueueResponse | ReviewCompletionResponse:
     try:
         queue = complete_queue_item(db, item_id)
     except QueueItemNotFoundError:

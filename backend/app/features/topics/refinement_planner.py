@@ -13,7 +13,11 @@ from app.features.topics.refinement_clusters import (
     _find_existing_topic_match,
     _topic_name_similarity,
 )
-from app.features.topics.refinement_schemas import ProposedSubtopic, TopicSplitPlanRequest, TopicSplitPlanResponse
+from app.features.topics.refinement_schemas import (
+    ProposedSubtopic,
+    TopicSplitPlanRequest,
+    TopicSplitPlanResponse,
+)
 
 
 @dataclass

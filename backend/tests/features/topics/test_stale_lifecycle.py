@@ -4,10 +4,15 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 
 import pytest
+from fastapi import HTTPException
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.features.topics.exceptions import InvalidTopicParentError, TopicNameConflictError
+from app.features.topics.exceptions import (
+    InvalidTopicParentError,
+    MissingTopicsError,
+    TopicNameConflictError,
+)
 from app.features.topics.model import Topic
 from app.features.topics.repository import get_topic_by_id_with_words
 from app.features.topics.schemas import TopicUpdate
@@ -19,7 +24,11 @@ from app.features.trash.service import (
 )
 from app.features.words.api import lock_word_identities
 from app.features.words.model import Word
-from app.features.words.repository import get_word_by_id_including_deleted, update_word
+from app.features.words.repository import (
+    get_word_by_id_including_deleted,
+    soft_delete_word,
+    update_word,
+)
 from app.features.words.schemas import WordUpdate
 
 
@@ -140,3 +149,31 @@ def test_purge_waits_for_inflight_restore_before_selecting_deletions(concurrency
     with Session(engine) as db:
         assert db.get(Topic, topic_id).deleted_at is None
         assert db.get(Word, word_id).deleted_at is None
+
+
+def test_stale_editor_cannot_write_to_a_word_in_trash(concurrency_engine):
+    _, _, word_id = seed(concurrency_engine)
+    with Session(concurrency_engine) as stale, Session(concurrency_engine) as writer:
+        word = stale.get(Word, word_id)
+        soft_delete_word(writer, writer.get(Word, word_id))
+        with pytest.raises(HTTPException) as error:
+            update_word(stale, word, WordUpdate(knowledge_level=4, notes="outdated edit"))
+        assert error.value.status_code == 404
+    with Session(concurrency_engine) as db:
+        saved = db.get(Word, word_id)
+        assert saved.deleted_at is not None and saved.notes is None
+
+
+def test_stale_editor_cannot_move_a_word_to_a_removed_topic(concurrency_engine):
+    original_id, target_id, word_id = seed(concurrency_engine)
+    with Session(concurrency_engine) as stale, Session(concurrency_engine) as writer:
+        word = stale.get(Word, word_id)
+        target = stale.get(Topic, target_id)
+        delete_topic(writer, get_topic_by_id_with_words(writer, target_id))
+        assert target.deleted_at is None
+        with pytest.raises(MissingTopicsError):
+            update_word(stale, word, WordUpdate(topic_ids=[target_id], notes="outdated edit"))
+    with Session(concurrency_engine) as db:
+        saved = db.get(Word, word_id)
+        assert [topic.id for topic in saved.topics] == [original_id]
+        assert saved.notes is None

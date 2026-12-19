@@ -17,9 +17,10 @@ from app.features.stats.schemas import (
     VocabularyOverview,
 )
 from app.features.topics.model import Topic
+from app.features.words.api import has_word_definition, has_word_translation, readable_example_count
 from app.features.words.constants import STUDY_PROGRESS_SOURCES
 from app.features.words.enrichment import EXAMPLE_TARGET_COUNT
-from app.features.words.model import PartsOfSpeech, Word, WordExample, WordTranslation, word_topics
+from app.features.words.model import PartsOfSpeech, Word, word_topics
 from app.features.words.progress import WordProgressEvent
 
 
@@ -202,12 +203,7 @@ def _build_enrichment_coverage(words: list[WordStatsSnapshot]) -> EnrichmentCove
 def list_active_word_stats(
     db: Session, *, translations: str | None = None, include_study_coverage: bool = False
 ) -> list[WordStatsSnapshot]:
-    translation = (
-        Word.translation_items.any()
-        if translations is None
-        else Word.translation_items.any(WordTranslation.language == translations)
-    )
-    example_count = select(func.count()).where(WordExample.word_id == Word.id).scalar_subquery()
+    example_count = readable_example_count()
     study_coverage = (
         [Word.progress_events.any(WordProgressEvent.source.in_(STUDY_PROGRESS_SOURCES)).label("has_study_review")]
         if include_study_coverage
@@ -223,9 +219,9 @@ def list_active_word_stats(
             PartsOfSpeech.name.label("pos_name"),
             Word.cefr_level,
             Word.register,
-            (func.coalesce(Word.definition, "") != "").label("has_definition"),
+            has_word_definition(translations).label("has_definition"),
             (func.coalesce(Word.pronunciation_ipa, "") != "").label("has_ipa"),
-            translation.label("has_translation"),
+            has_word_translation(translations).label("has_translation"),
             Word.synonym_items.any().label("has_synonym"),
             Word.antonym_items.any().label("has_antonym"),
             Word.collocation_items.any().label("has_collocation"),

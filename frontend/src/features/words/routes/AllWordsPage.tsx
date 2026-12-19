@@ -9,6 +9,7 @@ import {batchUpdateWords} from '@/features/words/api/wordsApi'
 import {fetchTopics} from '@/features/topics/api/topicsApi'
 import {routes} from '@/app/routes'
 import {LEVEL_LABELS, LEVELS, levelClass} from '@/features/words/model/wordDomain'
+import {FavoriteButton} from '@/features/words/components/FavoriteButton'
 import {LevelDropdown} from '@/features/words/components/LevelDropdown'
 import {WordSummaryContent} from '@/features/words/components/WordSummaryContent'
 import {WordCollectionToolbar} from '@/features/words/components/WordCollectionToolbar'
@@ -199,9 +200,9 @@ export function AllWordsPage() {
                     checked={selected.size === words.length && words.length > 0}
                     onChange={toggleAll} aria-label="Select all" />
                 </th>
-                <th style={{width: '20%', padding: '10px 20px', fontSize: '0.68rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--text-3)'}}>Word</th>
+                <th className="word-cell-word">Word</th>
                 <th style={{padding: '10px 20px', fontSize: '0.68rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--text-3)'}}>Details</th>
-                <th style={{width: '130px', padding: '10px 20px', fontSize: '0.68rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--text-3)', textAlign: 'right'}}>Level</th>
+                <th className="word-cell-knowledge">Level</th>
               </tr>
             </thead>
             <tbody>
@@ -219,11 +220,10 @@ export function AllWordsPage() {
                         aria-label={`Select ${word.term}`} />
                     </td>
                     <td className="word-cell-word">
-                      <span style={{display: 'flex', alignItems: 'center', gap: '6px'}}>
-                        <Link className="word-term word-term-link" to={routes.word(word.id)} state={navigation.state} onClick={event => navigation.openWord(event, word.id)} style={{display: 'inline', flex: 'none'}}><bdi lang={word.language} dir={word.language === 'ar' ? 'rtl' : 'ltr'}>{word.term}</bdi></Link>
+                      <span className="word-table-term">
+                        <Link className="word-term word-term-link" to={routes.word(word.id)} state={navigation.state} onClick={event => navigation.openWord(event, word.id)}><bdi lang={word.language} dir={word.language === 'ar' ? 'rtl' : 'ltr'}>{word.term}</bdi></Link>
                         <button type="button"
                           className={`wdp-speak-btn ripple-btn${speakingId === word.id ? ' is-speaking' : ''}`}
-                          style={{marginLeft: 0}}
                           onClick={() => speak(word.id, word.term)}
                           aria-label={`Pronounce ${word.term}`}>
                           <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
@@ -260,6 +260,7 @@ export function AllWordsPage() {
                             onSelect={l => { handleLevelChange(word.id, l); setOpenLevelId(null) }}
                             onClose={() => setOpenLevelId(null)} />
                         )}
+                        <FavoriteButton word={word} />
                       </div>
                     </td>
                   </tr>

@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.features.languages.catalog import learning_language, translation_language
 from app.features.topics.model import Topic
+from app.features.words.enrichment import visible_topic_ids
 from app.features.words.repository import get_all_words
 from app.features.words.workbook.format import EXPORT_COLUMNS, PRONUNCIATION_COLUMNS
 from app.features.words.workbook.language import add_language_metadata
@@ -39,7 +40,7 @@ def build_flat_workbook(db: Session, *, template: bool = False, favorites_only: 
                     word.register,
                     (word.explanation_groups or {}).get("en", {}).get("notes") if translation_language(db) == "en" else word.notes,
                     word.id,
-                    "\n".join(str(topic.id) for topic in word.topics if topic.deleted_at is None),
+                    "\n".join(map(str, visible_topic_ids(word))),
                     None,
                     *(getattr(word, name) for name, _ in PRONUNCIATION_COLUMNS),
                 ]

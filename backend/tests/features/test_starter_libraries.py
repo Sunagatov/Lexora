@@ -4,6 +4,10 @@ import json
 from datetime import UTC, datetime
 
 import pytest
+from sqlalchemy import create_engine, event, func, select
+from sqlalchemy.orm import Session
+from sqlalchemy.pool import StaticPool
+
 from app.features.languages.starter import (
     STARTER_LANGUAGES,
     StarterImportError,
@@ -17,9 +21,6 @@ from app.features.words.model import PartsOfSpeech, Word, WordExample, WordTrans
 from app.features.words.progress import WordProgressEvent
 from app.scripts.import_starter_libraries import main
 from app.shared.db import Base
-from sqlalchemy import create_engine, event, func, select
-from sqlalchemy.orm import Session
-from sqlalchemy.pool import StaticPool
 
 TERMS = {
     "zh": ["面包", "水"],

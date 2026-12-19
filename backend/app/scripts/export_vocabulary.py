@@ -8,11 +8,11 @@ from typing import Any, cast
 from openpyxl import Workbook
 from sqlalchemy import select
 
-from app.features.topics.model import Topic
 from app.features.stats.model import WordProgressEvent  # noqa: F401 — registers the ORM class so Word.progress_events resolves
+from app.features.topics.model import Topic
 from app.features.words.model import Word
-from app.shared.db import SessionLocal
 from app.scripts.xlsx_export import write_sheet
+from app.shared.db import SessionLocal
 
 
 def export_workbook(output_path: Path) -> None:

@@ -2,10 +2,9 @@ from io import BytesIO
 from typing import Annotated, Literal
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
 from pydantic import Field
-from sqlalchemy.orm import Session
 
 from app.features.languages.catalog import Language, configure_language, learning_language
 from app.features.topics.exceptions import MissingTopicsError
@@ -26,7 +25,6 @@ from app.features.words.repository import (
     get_all_words,
     get_ordered_word_ids,
     get_word_by_id,
-    get_word_knowledge_scope_total,
     get_word_knowledge_summary,
     soft_delete_word,
     update_word,
@@ -45,7 +43,7 @@ from app.features.words.workbook import (
 )
 from app.features.words.workbook.flat import build_flat_workbook
 from app.features.words.workbook.import_router import router as workbook_import_router
-from app.shared.deps import get_db
+from app.shared.deps import Database
 
 router = APIRouter(prefix="/api/words", tags=["words"])
 router.include_router(workbook_import_router)
@@ -54,16 +52,16 @@ WordSort = Literal["term-asc", "term-desc", "level-asc", "level-desc", "cefr-asc
 
 @router.get("", response_model=WordListResponse)
 def list_words(
+    db: Database,
     topic_id: int | None = Query(default=None, gt=0),
     search: str | None = Query(default=None, min_length=1),
     pos: str | None = Query(default=None, min_length=1),
     cefr: str | None = Query(default=None, min_length=1),
-    level: KnowledgeLevel | None = Query(default=None, ge=1, le=5),
+    level: Annotated[KnowledgeLevel | None, Query(ge=1, le=5)] = None,
     completeness: str | None = Query(default=None, pattern="^(complete|incomplete)$"),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=50, ge=1, le=200),
     sort: Annotated[WordSort, Query()] = "term-asc",
-    db: Session = Depends(get_db),
     then_sort: Annotated[WordSort | Literal["none"] | None, Query()] = None,
     levels: Annotated[list[Annotated[KnowledgeLevel, Field(ge=1, le=5)]] | None, Query()] = None,
     positions: Annotated[list[Literal["noun", "verb", "adjective", "adverb", "phrase", "preposition", "phrasal verb", "other"]] | None, Query()] = None,
@@ -89,13 +87,13 @@ def list_words(
 
 @router.get("/summary", response_model=WordKnowledgeSummary)
 def word_knowledge_summary(
-    db: Annotated[Session, Depends(get_db)],
+    db: Database,
     favorites_only: bool = False,
     topic_id: int | None = Query(default=None, gt=0),
     search: str | None = Query(default=None, min_length=1),
     pos: str | None = Query(default=None, min_length=1),
     cefr: str | None = Query(default=None, min_length=1),
-    level: KnowledgeLevel | None = Query(default=None, ge=1, le=5),
+    level: Annotated[KnowledgeLevel | None, Query(ge=1, le=5)] = None,
     completeness: str | None = Query(default=None, pattern="^(complete|incomplete)$"),
     levels: Annotated[list[Annotated[KnowledgeLevel, Field(ge=1, le=5)]] | None, Query()] = None,
     positions: Annotated[list[Literal["noun", "verb", "adjective", "adverb", "phrase", "preposition", "phrasal verb", "other"]] | None, Query()] = None,
@@ -106,9 +104,10 @@ def word_knowledge_summary(
         "level": level, "completeness": completeness, "levels": levels, "positions": positions,
         "cefr_levels": cefr_levels, "topic_ids": topic_ids}
     counts = get_word_knowledge_summary(db, favorites_only=favorites_only, **filters)
+    total = sum(counts.values())
     return WordKnowledgeSummary(
-        total=sum(counts.values()),
-        scope_total=get_word_knowledge_scope_total(db, favorites_only=favorites_only, **filters),
+        total=total,
+        scope_total=total,
         level_counts=counts,
     )
 
@@ -116,7 +115,7 @@ def word_knowledge_summary(
 @router.patch("/batch", response_model=BatchUpdateResponse)
 def batch_update_words(
     payload: BatchUpdateRequest,
-    db: Session = Depends(get_db),
+    db: Database,
 ) -> BatchUpdateResponse:
     try:
         updated = bulk_update_words(
@@ -133,7 +132,8 @@ def batch_update_words(
 
 @router.get("/export/xlsx")
 def export_words_xlsx(
-    layout: Literal["topics", "flat"] = "topics", db: Session = Depends(get_db),
+    db: Database,
+    layout: Literal["topics", "flat"] = "topics",
     languages: Annotated[list[Language] | None, Query()] = None,
     favorites_only: bool = False,
     topic_ids: Annotated[list[Annotated[int, Field(gt=0)]] | None, Query()] = None,
@@ -177,10 +177,10 @@ def import_words_xlsx():
 
 @router.get("/export/ai-review", response_model=AiReviewExportResponse)
 def export_words_ai_review(
+    db: Database,
     topic_id: int = Query(gt=0),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=50, ge=1, le=100),
-    db: Session = Depends(get_db),
 ) -> AiReviewExportResponse:
     try:
         return build_topic_ai_review_export(db, topic_id=topic_id, page=page, page_size=page_size)
@@ -191,7 +191,7 @@ def export_words_ai_review(
 @router.post("/import/ai-review", response_model=AiReviewImportResponse)
 def import_words_ai_review(
     payload: AiReviewImportRequest,
-    db: Session = Depends(get_db),
+    db: Database,
 ) -> AiReviewImportResponse:
     try:
         return import_topic_ai_review(db, payload)
@@ -201,7 +201,7 @@ def import_words_ai_review(
 
 
 @router.get("/{word_id}", response_model=WordResponse)
-def get_word(word_id: int, db: Session = Depends(get_db)) -> WordResponse:
+def get_word(word_id: int, db: Database) -> WordResponse:
     word = get_word_by_id(db, word_id)
     if word is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Word not found")
@@ -209,7 +209,7 @@ def get_word(word_id: int, db: Session = Depends(get_db)) -> WordResponse:
 
 
 @router.post("", response_model=WordResponse, status_code=status.HTTP_201_CREATED)
-def create_word_route(payload: WordCreate, db: Session = Depends(get_db)) -> WordResponse:
+def create_word_route(payload: WordCreate, db: Database) -> WordResponse:
     try:
         if "language" in payload.model_fields_set and payload.language != learning_language(db):
             raise HTTPException(400, "The word must use the selected learning language")
@@ -222,7 +222,7 @@ def create_word_route(payload: WordCreate, db: Session = Depends(get_db)) -> Wor
 
 
 @router.put("/{word_id}", response_model=WordResponse)
-def update_word_route(word_id: int, payload: WordUpdate, db: Session = Depends(get_db)) -> WordResponse:
+def update_word_route(word_id: int, payload: WordUpdate, db: Database) -> WordResponse:
     word = get_word_by_id(db, word_id)
     if word is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Word not found")
@@ -239,7 +239,7 @@ def update_word_route(word_id: int, payload: WordUpdate, db: Session = Depends(g
 
 
 @router.delete("/{word_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_word_route(word_id: int, db: Session = Depends(get_db)) -> None:
+def delete_word_route(word_id: int, db: Database) -> None:
     word = get_word_by_id(db, word_id)
     if word is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Word not found")

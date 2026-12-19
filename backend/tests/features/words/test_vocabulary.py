@@ -143,7 +143,8 @@ def test_summary_route_reflects_filters_in_scope_total(db):
     ({"search": "бежать"}, 1),
     ({"cefr": "C2"}, 0),
 ])
-def test_filtered_summary_matches_list_across_pages_and_topic_subtrees(db, filters, expected):
+@pytest.mark.parametrize("single_topic", [True, False])
+def test_filtered_summary_matches_list_across_pages_and_topic_subtrees(db, filters, expected, single_topic):
     parent = Topic(name="Parent", slug="parent")
     child = Topic(name="Child", slug="child", parent_topic=parent)
     noun = PartsOfSpeech(name="noun")
@@ -164,7 +165,8 @@ def test_filtered_summary_matches_list_across_pages_and_topic_subtrees(db, filte
     app = FastAPI()
     app.include_router(router)
     app.dependency_overrides[get_db] = lambda: db
-    params = {**filters, "topic_ids": [parent.id, child.id]}
+    topics = {"topic_id": parent.id} if single_topic else {"topic_ids": [parent.id, child.id]}
+    params = {**filters, **topics}
     with TestClient(app) as client:
         summary = client.get("/api/words/summary", params=params)
         page = client.get("/api/words", params={**params, "page_size": 1})
@@ -231,3 +233,20 @@ def test_repeated_filter_parameters_are_validated_by_the_api(db):
             assert legacy.json()["words"][0]["knowledge_level"] == 3
         for invalid in ("levels=6", "cefr_levels=D1", "positions=invalid", "topic_ids=0", "then_sort=invalid"):
             assert client.get("/api/words?" + invalid).status_code == 422
+
+
+def test_complete_requires_readable_examples(db):
+    word = Word(
+        term="run",
+        definition="Move quickly",
+        part_of_speech=PartsOfSpeech(name="verb"),
+        translation_items=[WordTranslation(position=0, value="бежать")],
+        example_items=[WordExample(position=0, value=" \t\n ")],
+    )
+    db.add(word)
+    db.commit()
+    assert get_all_words(db, completeness="complete") == []
+    assert get_all_words(db, completeness="incomplete") == [word]
+    word.example_items.append(WordExample(position=1, value="I run."))
+    db.commit()
+    assert get_all_words(db, completeness="complete") == [word]

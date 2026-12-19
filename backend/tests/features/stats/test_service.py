@@ -1,4 +1,4 @@
-from datetime import UTC, datetime, timezone
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import cast
 from unittest.mock import MagicMock
@@ -63,7 +63,7 @@ def test_record_usage_event_is_idempotent() -> None:
 
 
 def test_build_overview_counts_completeness_and_okay_percentage(make_word) -> None:
-    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    now = datetime(2026, 1, 1, tzinfo=UTC)
     words = [
         WordStatsSnapshot(id=1, knowledge_level=1, has_pos=True, example_count=1, created_at=now),
         WordStatsSnapshot(id=2, knowledge_level=3, has_pos=False, example_count=1, created_at=now),
@@ -102,9 +102,9 @@ def test_build_topic_stats_computes_progress_and_sorts_by_progress() -> None:
 
     topics = [_topic_stub(id=1, name="Travel", slug="travel"), _topic_stub(id=2, name="Work", slug="work")]
     word_map = {
-        1: WordStatsSnapshot(id=1, knowledge_level=1, has_pos=True, example_count=0, created_at=datetime(2026, 1, 1, tzinfo=timezone.utc)),
-        2: WordStatsSnapshot(id=2, knowledge_level=4, has_pos=True, example_count=1, created_at=datetime(2026, 1, 1, tzinfo=timezone.utc)),
-        3: WordStatsSnapshot(id=3, knowledge_level=1, has_pos=False, example_count=0, created_at=datetime(2026, 1, 1, tzinfo=timezone.utc)),
+        1: WordStatsSnapshot(id=1, knowledge_level=1, has_pos=True, example_count=0, created_at=datetime(2026, 1, 1, tzinfo=UTC)),
+        2: WordStatsSnapshot(id=2, knowledge_level=4, has_pos=True, example_count=1, created_at=datetime(2026, 1, 1, tzinfo=UTC)),
+        3: WordStatsSnapshot(id=3, knowledge_level=1, has_pos=False, example_count=0, created_at=datetime(2026, 1, 1, tzinfo=UTC)),
     }
 
     result = stats_service._build_topic_stats(
@@ -161,19 +161,19 @@ def test_build_daily_activity_deduplicates_reviewed_words_per_day() -> None:
             word_id=1,
             old_level=1,
             new_level=2,
-            created_at=datetime(2026, 1, 10, 10, 0, tzinfo=timezone.utc),
+            created_at=datetime(2026, 1, 10, 10, 0, tzinfo=UTC),
         ),
         _progress_event_stub(
             word_id=1,
             old_level=2,
             new_level=3,
-            created_at=datetime(2026, 1, 10, 12, 0, tzinfo=timezone.utc),
+            created_at=datetime(2026, 1, 10, 12, 0, tzinfo=UTC),
         ),
         _progress_event_stub(
             word_id=2,
             old_level=4,
             new_level=2,
-            created_at=datetime(2026, 1, 11, 9, 0, tzinfo=timezone.utc),
+            created_at=datetime(2026, 1, 11, 9, 0, tzinfo=UTC),
         ),
     ]
 
@@ -254,7 +254,7 @@ def test_build_consistency_stats_computes_active_and_study_streaks() -> None:
     result = stats_service._build_consistency_stats(
         usage_daily,
         daily_activity,
-        now=datetime(2026, 1, 12, 12, 0, tzinfo=timezone.utc),
+        now=datetime(2026, 1, 12, 12, 0, tzinfo=UTC),
     )
 
     assert result.active_streak_days == 2
@@ -274,24 +274,24 @@ def test_build_queue_stats_aggregates_completion_and_duration() -> None:
             total_count=3,
             completed_count=3,
             is_active=False,
-            expires_at=datetime(2026, 1, 10, 12, 0, tzinfo=timezone.utc),
-            generated_at=datetime(2026, 1, 10, 11, 0, tzinfo=timezone.utc),
+            expires_at=datetime(2026, 1, 10, 12, 0, tzinfo=UTC),
+            generated_at=datetime(2026, 1, 10, 11, 0, tzinfo=UTC),
             items=[
-                SimpleNamespace(completed_at=datetime(2026, 1, 10, 11, 20, tzinfo=timezone.utc)),
-                SimpleNamespace(completed_at=datetime(2026, 1, 10, 11, 30, tzinfo=timezone.utc)),
+                SimpleNamespace(completed_at=datetime(2026, 1, 10, 11, 20, tzinfo=UTC)),
+                SimpleNamespace(completed_at=datetime(2026, 1, 10, 11, 30, tzinfo=UTC)),
             ],
         ),
         SimpleNamespace(
             total_count=2,
             completed_count=1,
             is_active=True,
-            expires_at=datetime(2026, 1, 13, 12, 0, tzinfo=timezone.utc),
-            generated_at=datetime(2026, 1, 12, 11, 0, tzinfo=timezone.utc),
-            items=[SimpleNamespace(completed_at=datetime(2026, 1, 12, 11, 25, tzinfo=timezone.utc))],
+            expires_at=datetime(2026, 1, 13, 12, 0, tzinfo=UTC),
+            generated_at=datetime(2026, 1, 12, 11, 0, tzinfo=UTC),
+            items=[SimpleNamespace(completed_at=datetime(2026, 1, 12, 11, 25, tzinfo=UTC))],
         ),
     ]
 
-    result = stats_service._build_queue_stats(db, now=datetime(2026, 1, 12, 12, 0, tzinfo=timezone.utc))
+    result = stats_service._build_queue_stats(db, now=datetime(2026, 1, 12, 12, 0, tzinfo=UTC))
 
     assert result.total_queues == 2
     assert result.active_queues == 1
@@ -320,7 +320,7 @@ def test_build_words_added_by_month_uses_provided_words_list_not_all_words() -> 
     active_word = _word_stub(
         id=1,
         deleted_at=None,
-        created_at=datetime(2026, 3, 15, tzinfo=timezone.utc),
+        created_at=datetime(2026, 3, 15, tzinfo=UTC),
         source="manual",
     )
 
@@ -335,7 +335,7 @@ def test_build_words_added_by_month_excludes_deleted_words_via_caller_filter() -
     active = _word_stub(
         id=1,
         deleted_at=None,
-        created_at=datetime(2026, 1, 5, tzinfo=timezone.utc),
+        created_at=datetime(2026, 1, 5, tzinfo=UTC),
         source="manual",
     )
     active_words = [active]

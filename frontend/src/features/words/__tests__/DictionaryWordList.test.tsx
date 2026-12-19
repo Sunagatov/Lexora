@@ -67,16 +67,33 @@ function pointerDrag(target: HTMLElement, end: number, dy = 0) {
   }
 }
 
-it('shows one Russian meaning, pronunciation and a noninteractive accessible level dot when collapsed', async () => {
+it('shows one meaning and pronunciation with the heart beside the speaker when collapsed', async () => {
   await setup()
   expect(disclosure('alpha').textContent).toContain('альфа')
   expect(disclosure('alpha').textContent).toContain('ˈælfə')
   expect(screen.queryByText('первый')).toBeNull()
   expect(screen.queryByRole('link', {name: 'Open word page'})).toBeNull()
-  expect(within(row('alpha')).getByRole('img', {name: 'Knowledge level: Okay'}).getAttribute('tabindex')).toBeNull()
-  expect(within(row('alpha')).getAllByRole('button')).toHaveLength(2)
+  expect(disclosure('alpha').getAttribute('aria-description')).toBe('Knowledge level: Okay')
+  expect(within(row('alpha')).queryByRole('img', {name: /Knowledge level/})).toBeNull()
+  const speaker = screen.getByRole('button', {name: 'Pronounce alpha'})
+  const heart = screen.getByRole('button', {name: 'Add alpha to Favorites'})
+  expect(within(row('alpha')).getAllByRole('button')).toEqual([disclosure('alpha'), speaker, heart])
   expect(row('alpha').querySelector('.word-card-expand-btn, .word-card-footer')).toBeNull()
   expect(disclosure('alpha').querySelector('button, a, svg')).toBeNull()
+})
+
+it('toggles a favorite without opening or rating the word and keeps one heart when expanded', async () => {
+  const {router} = await setup()
+  const heart = screen.getByRole('button', {name: 'Add alpha to Favorites'})
+  await userEvent.click(heart)
+  await waitFor(() => expect(wordsApi.updateWord).toHaveBeenCalledExactlyOnceWith(11, {is_favorite: true}))
+  await waitFor(() => expect(heart.getAttribute('aria-busy')).toBe('false'))
+  expect(heart.getAttribute('aria-pressed')).toBe('true')
+  expect(disclosure('alpha').getAttribute('aria-expanded')).toBe('false')
+  expect(wordsApi.updateWordKnowledgeLevel).not.toHaveBeenCalled()
+  expect(router.state.location.pathname).toBe(entry)
+  fireEvent.click(disclosure('alpha'))
+  expect(within(row('alpha')).getByRole('button', {name: /Favorites/})).toBe(heart)
 })
 
 it('uses Enter and Space for one disclosure at a time and renders every stored meaning/example', async () => {
@@ -133,7 +150,7 @@ it('keeps expansion attached to the ID across reordering and clears it when that
   await waitFor(() => expect(router.state.location.state.wordListExpandedId).toBeNull())
 })
 
-it.each([true, false])('keeps the status dot and level pill consistent after a save (success=%s)', async success => {
+it.each([true, false])('keeps the accessible description and level pill consistent after a save (success=%s)', async success => {
   if (success) vi.mocked(wordsApi.updateWordKnowledgeLevel).mockResolvedValue({...alpha, knowledge_level: 4})
   else vi.mocked(wordsApi.updateWordKnowledgeLevel).mockRejectedValue(new Error('synthetic rejection'))
   await setup()
@@ -143,7 +160,7 @@ it.each([true, false])('keeps the status dot and level pill consistent after a s
   const label = success ? 'Strong' : 'Okay'
   if (!success) await screen.findByRole('alert')
   await waitFor(() => expect(rating('alpha', label)).toBeTruthy())
-  expect(within(row('alpha')).getByRole('img', {name: `Knowledge level: ${label}`})).toBeTruthy()
+  expect(disclosure('alpha').getAttribute('aria-description')).toBe(`Knowledge level: ${label}`)
   expect(disclosure('alpha').getAttribute('aria-expanded')).toBe('true')
   expect(wordsApi.updateWordKnowledgeLevel).toHaveBeenCalledExactlyOnceWith(11, 4, progressSource)
 })
@@ -155,7 +172,7 @@ it('rates a summary swipe right=Strong and left=Parked without expanding, then a
   fireEvent.click(disclosure('alpha'), {detail: 1})
   await waitFor(() => expect(wordsApi.updateWordKnowledgeLevel).toHaveBeenCalledWith(11, 4, progressSource))
   expect(disclosure('alpha').getAttribute('aria-expanded')).toBe('false')
-  await waitFor(() => expect(within(row('alpha')).getByRole('img', {name: 'Knowledge level: Strong'})).toBeTruthy())
+  await waitFor(() => expect(disclosure('alpha').getAttribute('aria-description')).toBe('Knowledge level: Strong'))
   pointerDrag(disclosure('beta'), 25)
   fireEvent.click(disclosure('beta'), {detail: 1})
   await waitFor(() => expect(wordsApi.updateWordKnowledgeLevel).toHaveBeenCalledWith(27, 5, progressSource))

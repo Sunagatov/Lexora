@@ -7,26 +7,15 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.features.languages.catalog import Language
 from app.features.topics.constants import TOPIC_NAME_MAX_LEN
-from app.features.words.ai_curation.schema_support import (
-    COMMON_MODEL_CONFIG,
-    COUNTABILITY_ALLOWED_VALUES,
-    PART_OF_SPEECH_ALLOWED_VALUES,
-    SCHEMA_VERSION,
-    JsonEntry,
-    _clean_entries,
-    _json_entry_field,
-    _normalize_optional_choice,
-)
+from app.features.words.ai_curation.schema_support import COMMON_MODEL_CONFIG, SCHEMA_VERSION
+from app.features.words.ai_word_schemas import AiWordContent, JsonEntry
 from app.features.words.constants import (
+    BULK_WORDS_MAX,
     KNOWLEDGE_LEVEL_MAX,
     KNOWLEDGE_LEVEL_MIN,
     WORD_TERM_MAX_LEN,
-    CefrLevel,
     KnowledgeLevel,
-    WordRegister,
 )
-
-JsonEntryField = Annotated[JsonEntry, _json_entry_field()]
 
 
 class TopicRef(BaseModel):
@@ -36,7 +25,7 @@ class TopicRef(BaseModel):
     model_config = COMMON_MODEL_CONFIG
 
     @model_validator(mode="after")
-    def validate_exactly_one(self) -> "TopicRef":
+    def validate_exactly_one(self) -> TopicRef:
         if (self.topic_id is None) == (self.client_key is None):
             raise ValueError("Exactly one of topic_id or client_key must be provided")
         return self
@@ -53,49 +42,26 @@ class CreateTopicOperation(BaseModel):
     model_config = COMMON_MODEL_CONFIG
 
 
-class _WordPayloadBase(BaseModel):
-    translation_entries: list[JsonEntryField] | None = Field(default=None, max_length=20)
-    pattern: str | None = Field(default=None, max_length=2000)
-    example_entries: list[JsonEntryField] | None = Field(default=None, max_length=20)
-    countability: str | None = None
-    part_of_speech: str | None = None
-    notes: str | None = Field(default=None, max_length=4000)
-    knowledge_level: KnowledgeLevel | None = Field(default=None, ge=KNOWLEDGE_LEVEL_MIN, le=KNOWLEDGE_LEVEL_MAX)
+class _WordPayloadBase(AiWordContent):
+    pronunciation_ipa: str | None = Field(default=None, max_length=255)
     language: Language | None = None
-    definition: str | None = None
-    cefr_level: CefrLevel | None = None
-    register: WordRegister | None = None
-    frequency_rank: int | None = Field(default=None, ge=1)
-    synonym_entries: list[JsonEntryField] | None = Field(default=None, max_length=20)
-    antonym_entries: list[JsonEntryField] | None = Field(default=None, max_length=20)
-    collocation_entries: list[JsonEntryField] | None = Field(default=None, max_length=20)
 
-    model_config = COMMON_MODEL_CONFIG
-
-    @field_validator("translation_entries", "example_entries", "synonym_entries", "antonym_entries", "collocation_entries")
+    @field_validator("language")
     @classmethod
-    def clean_entries(cls, value: list[str] | None) -> list[str] | None:
-        return _clean_entries(value)
-
-    @field_validator("countability")
-    @classmethod
-    def validate_countability(cls, value: str | None) -> str | None:
-        return _normalize_optional_choice(value, COUNTABILITY_ALLOWED_VALUES, "countability")
-
-    @field_validator("part_of_speech")
-    @classmethod
-    def validate_part_of_speech(cls, value: str | None) -> str | None:
-        return _normalize_optional_choice(value, PART_OF_SPEECH_ALLOWED_VALUES, "part_of_speech")
+    def require_language_if_supplied(cls, value: Language | None) -> Language:
+        if value is None:
+            raise ValueError("language cannot be null; omit it to use the current library")
+        return value
 
 
 class WordUpdateV2(_WordPayloadBase):
     id: int = Field(gt=0)
-    term: str | None = Field(default=None, max_length=WORD_TERM_MAX_LEN)
+    term: str | None = Field(default=None, min_length=1, max_length=WORD_TERM_MAX_LEN)
     is_active: bool | None = None
 
     @model_validator(mode="after")
-    def reject_explicit_nulls(self) -> "WordUpdateV2":
-        for field in ("term", "language", "is_active"):
+    def reject_explicit_nulls(self) -> WordUpdateV2:
+        for field in ("term", "is_active"):
             if field in self.model_fields_set and getattr(self, field) is None:
                 raise ValueError(f"{field} cannot be null; omit it to leave it unchanged")
         return self
@@ -104,18 +70,33 @@ class WordUpdateV2(_WordPayloadBase):
 class WordCreateV2(_WordPayloadBase):
     target_topic_refs: list[TopicRef] = Field(min_length=1, max_length=20)
     term: str = Field(min_length=1, max_length=WORD_TERM_MAX_LEN)
-    translation_entries: list[JsonEntryField] = Field(min_length=1, max_length=20)
-    knowledge_level: KnowledgeLevel | None = Field(default=1, ge=KNOWLEDGE_LEVEL_MIN, le=KNOWLEDGE_LEVEL_MAX)
+    translation_entries: list[JsonEntry] = Field(min_length=1, max_length=20)
+    knowledge_level: KnowledgeLevel | None = Field(
+        default=1, ge=KNOWLEDGE_LEVEL_MIN, le=KNOWLEDGE_LEVEL_MAX
+    )
     is_active: bool = True
 
 
 class WordReassignV2(BaseModel):
     id: int = Field(gt=0)
-    term: str | None = Field(default=None, max_length=WORD_TERM_MAX_LEN)
+    term: str | None = Field(default=None, min_length=1, max_length=WORD_TERM_MAX_LEN)
     add_topic_refs: list[TopicRef] = Field(default_factory=list, max_length=20)
-    remove_topic_ids: list[int] = Field(default_factory=list, max_length=20)
+    remove_topic_ids: list[Annotated[int, Field(gt=0)]] = Field(default_factory=list, max_length=20)
 
     model_config = COMMON_MODEL_CONFIG
+
+    @model_validator(mode="after")
+    def reject_conflicting_topics(self) -> WordReassignV2:
+        if any(ref.topic_id in self.remove_topic_ids for ref in self.add_topic_refs):
+            raise ValueError("Cannot both add and remove the same topic")
+        return self
+
+
+_LEGACY_DESTINATIONS = {
+    "create_new_word": ("word_creates", WordCreateV2),
+    "update_existing_word": ("word_updates", WordUpdateV2),
+    "reassign_word_topics": ("word_reassigns", WordReassignV2),
+}
 
 
 class AiCurationImportRequest(BaseModel):
@@ -125,16 +106,29 @@ class AiCurationImportRequest(BaseModel):
     strict_mode: bool = False
     exported_at: datetime | None = None
     topic_operations: list[CreateTopicOperation] = Field(default_factory=list, max_length=50)
-    word_updates: list[WordUpdateV2] = Field(default_factory=list, max_length=500)
-    word_creates: list[WordCreateV2] = Field(default_factory=list, max_length=500)
-    word_reassigns: list[WordReassignV2] = Field(default_factory=list, max_length=500)
-    word_operations: list[dict[str, Any]] | None = Field(default=None, exclude=True)
+    word_updates: list[WordUpdateV2] = Field(default_factory=list, max_length=BULK_WORDS_MAX)
+    word_creates: list[WordCreateV2] = Field(default_factory=list, max_length=BULK_WORDS_MAX)
+    word_reassigns: list[WordReassignV2] = Field(default_factory=list, max_length=BULK_WORDS_MAX)
+    word_operations: list[dict[str, Any]] | None = Field(
+        default=None, exclude=True, max_length=len(_LEGACY_DESTINATIONS) * BULK_WORDS_MAX
+    )
 
     model_config = COMMON_MODEL_CONFIG
 
     @model_validator(mode="after")
-    def validate_not_empty(self) -> "AiCurationImportRequest":
-        _expand_legacy_word_operations(self)
+    def validate_operations(self) -> AiCurationImportRequest:
+        for raw in self.word_operations or ():
+            operation = raw.copy()
+            name = operation.pop("op", None)
+            if not isinstance(name, str) or name not in _LEGACY_DESTINATIONS:
+                raise ValueError(f"Unsupported legacy word operation: {name}")
+            field, schema = _LEGACY_DESTINATIONS[name]
+            entries = getattr(self, field)
+            # Pydantic's list limits are checked before legacy operations are expanded.
+            if len(entries) >= BULK_WORDS_MAX:
+                raise ValueError(f"{field} cannot contain more than {BULK_WORDS_MAX} operations")
+            entries.append(schema.model_validate(operation))
+        self.word_operations = None
         if (
             not self.topic_operations
             and not self.word_updates
@@ -164,20 +158,3 @@ class AiCurationImportResponse(BaseModel):
     created_word_ids: list[int]
     updated_word_ids: list[int]
     reassigned_word_ids: list[int]
-
-
-def _expand_legacy_word_operations(payload: AiCurationImportRequest) -> None:
-    if not payload.word_operations:
-        return
-    for raw in payload.word_operations:
-        op = raw.get("op")
-        data = {key: value for key, value in raw.items() if key != "op"}
-        if op == "create_new_word":
-            payload.word_creates.append(WordCreateV2.model_validate(data))
-        elif op == "update_existing_word":
-            payload.word_updates.append(WordUpdateV2.model_validate(data))
-        elif op == "reassign_word_topics":
-            payload.word_reassigns.append(WordReassignV2.model_validate(data))
-        else:
-            raise ValueError(f"Unsupported legacy word operation: {op}")
-    payload.word_operations = None

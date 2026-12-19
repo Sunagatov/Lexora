@@ -58,8 +58,7 @@ def _resolve_topic_for_bulk_import(db: Session, topic_name: str):
         raise BulkSlugConflictError(e.detail)
 
 
-def _build_bulk_word(db: Session, topic, payload_word) -> Word:
-    pos_id = _resolve_pos_id(db, payload_word.part_of_speech) if payload_word.part_of_speech else None
+def _build_bulk_word(topic, payload_word, pos_id: int | None) -> Word:
     word = Word(
         term=payload_word.term,
         language=getattr(payload_word, "language", "en"),
@@ -112,21 +111,28 @@ def bulk_import(db: Session, payload: WordBulkCreate) -> BulkImportResponse:
         topic_id = cast(int, cast(object, topic.id))
         topic_name = cast(str, cast(object, topic.name))
         existing_by_identity = {}
+        pos_ids = {None: None}
+        added_spellings = set()
 
         added_terms: list[str] = []
         skipped_terms: list[str] = []
         for w in words:
-            identity = (w.language, _resolve_pos_id(db, w.part_of_speech) if w.part_of_speech else None)
+            if w.part_of_speech not in pos_ids:
+                pos_ids[w.part_of_speech] = _resolve_pos_id(db, w.part_of_speech)
+            pos_id = pos_ids[w.part_of_speech]
+            identity = (w.language, pos_id)
             if identity not in existing_by_identity:
                 existing_by_identity[identity] = existing_normalized_terms(db, [topic_id], identity=identity if identity[1] is not None else None)
             existing = existing_by_identity[identity]
             norm = normalize_term(w.term)
-            if norm in existing:
+            # Unclassified input must also check classified words added after the cache was built.
+            if norm in existing or (pos_id is None and norm in added_spellings):
                 skipped_terms.append(w.term)
                 continue
-            word = _build_bulk_word(db, topic, w)
+            word = _build_bulk_word(topic, w, pos_id)
             db.add(word)
             existing.add(norm)
+            added_spellings.add(norm)
             added_terms.append(w.term)
 
         db.commit()

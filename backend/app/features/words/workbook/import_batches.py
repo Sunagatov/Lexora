@@ -12,11 +12,10 @@ from app.features.topics.model import Topic
 from app.features.words.domain import lock_word_identities
 from app.features.words.model import PartsOfSpeech, Word, WordExample, WordTranslation
 from app.features.words.pronunciation import PRONUNCIATION_FIELDS
-from app.features.words.repository_queries import with_word_details
 from app.features.words.workbook.format import InvalidWorkbookError
 from app.features.words.workbook.import_models import WorkbookImportBatch
-from app.features.words.workbook.import_plan import build_import_plan
-from app.features.words.workbook.sync import canonical_json
+from app.features.words.workbook.import_plan import build_import_plan, import_words_query
+from app.features.words.workbook.sync import SCALAR_FIELDS, canonical_json
 
 
 class StaleImportError(Exception):
@@ -45,12 +44,20 @@ def apply_import(db: Session, batch_id: str, expected_hash: str) -> dict:
     # Serialize imports (including separate previews of the same file) on PostgreSQL.
     lock_word_identities(db)
     batch = db.scalar(
-        select(WorkbookImportBatch).where(WorkbookImportBatch.id == batch_id).with_for_update()
+        select(WorkbookImportBatch)
+        .where(WorkbookImportBatch.id == batch_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if batch is None:
         raise InvalidWorkbookError("Import preview not found; upload the file again")
-    if (batch.plan.get("language", "en"), batch.plan.get("translation_language", "ru")) != (learning_language(db), translation_language(db)):
-        raise StaleImportError("This preview belongs to a different language; switch back or preview again")
+    if (batch.plan.get("language", "en"), batch.plan.get("translation_language", "ru")) != (
+        learning_language(db),
+        translation_language(db),
+    ):
+        raise StaleImportError(
+            "This preview belongs to a different language; switch back or preview again"
+        )
     if batch.plan_hash != expected_hash:
         raise StaleImportError("The preview does not match; preview the file again")
     if batch.result is not None:
@@ -71,18 +78,18 @@ def apply_import(db: Session, batch_id: str, expected_hash: str) -> dict:
     )
     if fresh["plan_hash"] != batch.plan_hash or fresh["errors"]:
         raise StaleImportError("Vocabulary changed after preview; preview again before applying")
-    topics = {str(topic.id): topic for topic in db.scalars(select(Topic).where(Topic.language == learning_language(db))).all()}
+    topics = {
+        str(topic.id): topic
+        for topic in db.scalars(select(Topic).where(Topic.language == learning_language(db))).all()
+    }
     for item in fresh["topics"]:
         topic = Topic(**item, language=learning_language(db), is_active=True)
         db.add(topic)
         topics["new:" + topic.name.casefold()] = topic
     positions = {pos.name: pos for pos in db.scalars(select(PartsOfSpeech)).all()}
-    ids = [entry["word_id"] for entry in fresh["entries"] if entry["word_id"] is not None]
+    ids = [entry["word_id"] for entry in fresh["entries"] if entry["action"] == "update"]
     words = (
-        {
-            word.id: word
-            for word in db.scalars(with_word_details(select(Word).where(Word.id.in_(ids)))).all()
-        }
+        {word.id: word for word in db.scalars(import_words_query(learning_language(db), ids)).all()}
         if ids
         else {}
     )
@@ -92,42 +99,48 @@ def apply_import(db: Session, batch_id: str, expected_hash: str) -> dict:
             continue
         after = entry["after"]
         if entry["action"] == "create":
-            word = Word(language=learning_language(db), knowledge_level=1, is_active=True, source="import")
+            word = Word(
+                language=learning_language(db), knowledge_level=1, is_active=True, source="import"
+            )
             db.add(word)
             created.append(word)
         else:
             word = words[entry["word_id"]]
         word.updated_at = datetime.now(UTC)
-        for name in (
-            "term",
-            "definition",
-            "pattern",
-            "countability",
-            "cefr_level",
-            "register",
-            "notes",
-            *PRONUNCIATION_FIELDS,
-        ):
+        for name in (*SCALAR_FIELDS, *PRONUNCIATION_FIELDS):
             if name in ("definition", "notes") and translation_language(db) == "en":
                 groups = word.explanation_groups or {}
-                word.explanation_groups = {**groups, "en": {**groups.get("en", {}), name: after[name]}}
+                word.explanation_groups = {
+                    **groups,
+                    "en": {**groups.get("en", {}), name: after[name]},
+                }
             else:
                 setattr(word, name, after[name])
-        word.part_of_speech = positions.get(after["part_of_speech"])
+        pos = after["part_of_speech"]
+        if pos is not None and pos not in positions:
+            raise StaleImportError("Part of speech changed after preview; preview again")
+        word.part_of_speech = positions[pos] if pos is not None else None
         word.topics = [topics[ref] for ref in after["topic_ids"]]
         for name, model, values in (
             ("translation_items", WordTranslation, after["translations"]),
             ("example_items", WordExample, after["examples"]),
         ):
             existing = getattr(word, name)
-            selected = [item for item in existing if name != "translation_items" or (item.language or "ru") == translation_language(db)]
+            selected = [
+                item
+                for item in existing
+                if name != "translation_items"
+                or (item.language or "ru") == translation_language(db)
+            ]
             if [item.value for item in selected] != values:
                 setattr(word, name, [item for item in existing if item not in selected])
                 pending_entries.append((word, name, model, values))
     db.flush()  # Remove old positions before inserting replacements, once for the whole batch.
     for word, name, model, values in pending_entries:
         options = {"language": translation_language(db)} if name == "translation_items" else {}
-        getattr(word, name).extend(model(position=index, value=value, **options) for index, value in enumerate(values))
+        getattr(word, name).extend(
+            model(position=index, value=value, **options) for index, value in enumerate(values)
+        )
     db.flush()
     result = {
         "batch_id": batch.id,
@@ -143,10 +156,13 @@ def apply_import(db: Session, batch_id: str, expected_hash: str) -> dict:
 
 
 def recovery_record(db: Session, batch_id: str) -> dict:
-    batch = db.get(WorkbookImportBatch, batch_id)
+    batch = db.get(WorkbookImportBatch, batch_id, populate_existing=True)
     if batch is None or batch.result is None:
         raise InvalidWorkbookError("Completed import not found")
-    if (batch.plan.get("language", "en"), batch.plan.get("translation_language", "ru")) != (learning_language(db), translation_language(db)):
+    if (batch.plan.get("language", "en"), batch.plan.get("translation_language", "ru")) != (
+        learning_language(db),
+        translation_language(db),
+    ):
         raise InvalidWorkbookError("This import belongs to a different language")
     payload = {
         "format": "lexora-workbook-import-v1",

@@ -43,7 +43,7 @@ def active_words_stmt():
     return select(Word).where(Word.deleted_at.is_(None))
 
 
-def words_for_topics_stmt(topic_ids: list[int]):
+def has_any_topic(topic_ids: list[int]):
     word_ids = (
         select(word_topics.c.word_id)
         .join(Topic, Topic.id == word_topics.c.topic_id)
@@ -51,13 +51,36 @@ def words_for_topics_stmt(topic_ids: list[int]):
         .where(Topic.deleted_at.is_(None))
         .distinct()
     )
-    return active_words_stmt().where(Word.id.in_(word_ids))
+    return Word.id.in_(word_ids)
+
+
+def _definition(target: str | None):
+    return Word.explanation_groups["en"]["definition"].as_string() if target == "en" else Word.definition
+
+
+def has_word_definition(target: str | None):
+    return func.trim(func.coalesce(_definition(target), ""), " \t\r\n") != ""
+
+
+def has_word_translation(target: str | None):
+    readable = func.trim(WordTranslation.value, " \t\r\n") != ""
+    if target is not None:
+        readable = readable & (WordTranslation.language == target)
+    return Word.translation_items.any(readable)
+
+
+def readable_example_count():
+    return (
+        select(func.count())
+        .where(WordExample.word_id == Word.id, func.trim(WordExample.value, " \t\r\n") != "")
+        .scalar_subquery()
+    )
 
 
 def apply_word_search(stmt, search: str, target: str = "ru", *, include_pinyin: bool = False):
     escaped = search.replace("!", "!!").replace("%", "!%").replace("_", "!_")
     needle = f"%{escaped}%"
-    definition = Word.explanation_groups["en"]["definition"].as_string() if target == "en" else Word.definition
+    definition = _definition(target)
     notes = Word.explanation_groups["en"]["notes"].as_string() if target == "en" else Word.notes
     matches = (
         Word.term.ilike(needle, escape="!")
@@ -127,11 +150,10 @@ def apply_level_filter(stmt, level: int | list[int]):
 
 
 def apply_completeness_filter(stmt, completeness: str, target: str = "ru"):
-    definition = Word.explanation_groups["en"]["definition"].as_string() if target == "en" else Word.definition
-    has_definition = definition.isnot(None) & (definition != "")
+    has_definition = has_word_definition(target)
     has_pos = Word.part_of_speech_id.isnot(None)
-    has_translations = Word.id.in_(select(WordTranslation.word_id).where(WordTranslation.language == target).distinct())
-    has_examples = Word.id.in_(select(WordExample.word_id).distinct())
+    has_translations = has_word_translation(target)
+    has_examples = readable_example_count() > 0
     if completeness == "complete":
         return stmt.where(has_definition & has_pos & has_translations & has_examples)
     return stmt.where(~(has_definition & has_pos & has_translations & has_examples))

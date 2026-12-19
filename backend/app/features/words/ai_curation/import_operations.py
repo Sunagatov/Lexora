@@ -7,13 +7,13 @@ from sqlalchemy.orm import Session
 from app.features.words.ai_curation.common import AiCurationImportError
 from app.features.words.ai_curation.import_support import (
     AiCurationImportOperations,
-    _has_changes,
     _resolve_topic_id_set,
 )
 from app.features.words.ai_curation.schemas import (
     AiCurationImportRequest,
     CreatedTopicResult,
 )
+from app.features.words.ai_word_fields import build_word_patch
 from app.features.words.constants import PROGRESS_SOURCE_JSON_IMPORT
 from app.features.words.model import Word
 from app.features.words.schemas import WordCreate, WordUpdate
@@ -64,12 +64,11 @@ def _process_word_updates(
             raise AiCurationImportError(
                 f"word_updates for word {op.id}: term mismatch (payload='{op.term}', db='{word.term}')"
             )
-        if not _has_changes(word, op):
+        patch = build_word_patch(word, op)
+        if patch is None:
             unchanged += 1
             continue
-        data = op.model_dump(exclude_unset=True, exclude={"id"})
-        data["progress_source"] = PROGRESS_SOURCE_JSON_IMPORT
-        operations.update_word(db, word, WordUpdate(**data), commit=False)
+        operations.update_word(db, word, patch, commit=False)
         updated_word_ids.append(word.id)
 
     return updated_word_ids, unchanged
@@ -84,40 +83,22 @@ def _process_word_creates(
     created_word_ids: list[int] = []
 
     for op in payload.word_creates:
-        target_topic_ids = sorted(_resolve_topic_id_set(operations, db, op.target_topic_refs, created_topics))
+        target_topic_ids = sorted(
+            _resolve_topic_id_set(operations, db, op.target_topic_refs, created_topics)
+        )
         if not target_topic_ids:
             raise AiCurationImportError(f"New word '{op.term}' has no target topics")
 
-        create_kwargs: dict = dict(
-            topic_ids=target_topic_ids,
-            term=op.term,
-            translation_entries=list(op.translation_entries),
-            pattern=op.pattern,
-            example_entries=op.example_entries,
-            countability=op.countability,
-            part_of_speech=op.part_of_speech,
-            definition=op.definition,
-            cefr_level=op.cefr_level,
-            frequency_rank=op.frequency_rank,
-            synonym_entries=op.synonym_entries,
-            antonym_entries=op.antonym_entries,
-            collocation_entries=op.collocation_entries,
-            notes=op.notes,
-            knowledge_level=op.knowledge_level,
-            is_active=op.is_active,
-            source="import",
-        )
-        # language defaults to None on WordCreateV2 but "en" on WordCreate;
-        # only forward when explicitly set.
-        if "language" in op.model_fields_set:
-            create_kwargs["language"] = op.model_dump(include={"language"})["language"]
-        # "register" shadows ABCMeta.register on BaseModel; use model_fields_set.
-        if "register" in op.model_fields_set:
-            create_kwargs["register"] = op.model_dump(include={"register"})["register"]
-
+        # Omit an unspecified language so the repository uses the current library.
+        data = op.model_dump(exclude_unset=True, exclude={"target_topic_refs", "knowledge_level"})
         word = operations.create_word(
             db,
-            WordCreate(**create_kwargs),
+            WordCreate(
+                topic_ids=target_topic_ids,
+                knowledge_level=op.knowledge_level,
+                source="import",
+                **data,
+            ),
             commit=False,
         )
         created_word_ids.append(word.id)
@@ -143,10 +124,14 @@ def _process_word_reassigns(
             )
 
         if payload.strict_mode:
-            _validate_strict_reassign(payload, op.id, op.add_topic_refs, op.remove_topic_ids, created_topics)
+            _validate_strict_reassign(
+                payload, op.id, op.add_topic_refs, op.remove_topic_ids, created_topics
+            )
 
         current_topic_ids = {topic.id for topic in word.topics if topic.deleted_at is None}
         add_topic_ids = _resolve_topic_id_set(operations, db, op.add_topic_refs, created_topics)
+        if add_topic_ids.intersection(op.remove_topic_ids):
+            raise AiCurationImportError(f"Word {op.id} cannot both add and remove the same topic")
         next_topic_ids = sorted((current_topic_ids | add_topic_ids) - set(op.remove_topic_ids))
         if not next_topic_ids:
             raise AiCurationImportError(f"Word {word.id} cannot end up without any topics")
@@ -174,7 +159,8 @@ def _validate_strict_reassign(
 ) -> None:
     created_topic_ids = {topic.id for topic in created_topics.values()}
     bad_adds = [
-        ref for ref in add_topic_refs
+        ref
+        for ref in add_topic_refs
         if ref.topic_id is not None and ref.topic_id not in created_topic_ids
     ]
     if bad_adds:

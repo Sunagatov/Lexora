@@ -7,6 +7,16 @@ const localApiBaseUrl = process.env.LOCAL_API_BASE_URL ?? `http://127.0.0.1:${lo
 
 export default defineConfig({
   plugins: [react(), offlinePlugin()],
+  build: {
+    rolldownOptions: {
+      output: {
+        // Keep stable framework code cacheable across vocabulary UI changes.
+        codeSplitting: {
+          groups: [{name: 'framework', test: /node_modules[\\/](react|react-dom|react-router(-dom)?|scheduler|@tanstack)[\\/]/}],
+        },
+      },
+    },
+  },
   resolve: {
     alias: {
       '@': `${import.meta.dirname}/src`,

@@ -230,7 +230,7 @@ describe('WordPage — draft reset on word navigation', () => {
     expect(screen.getByLabelText('Term')).toBe(screen.getByDisplayValue('alpha'))
     expect(screen.getByLabelText('Translations (one per line)')).toBeTruthy()
 
-    void router.navigate('/words/2/edit')
+    await act(() => router.navigate('/words/2/edit'))
 
     await waitFor(() => {
       expect(screen.getByDisplayValue('beta')).toBeTruthy()

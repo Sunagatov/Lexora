@@ -49,6 +49,16 @@ function makeWord(id: number, term: string, overrides: Partial<Word> = {}): Word
 }
 
 describe('WordTable', () => {
+  it('keeps the heart at the far right after the desktop row menu', () => {
+    const word = makeWord(1, 'hello', {is_favorite: true})
+    render(<MemoryRouter><WordTable words={[word]} pendingWordId={null} onUpdate={vi.fn()} /></MemoryRouter>)
+    const level = screen.getByRole('button', {name: 'Weak'})
+    const menu = screen.getByRole('button', {name: 'Actions for hello'})
+    const heart = screen.getByRole('button', {name: 'Remove hello from Favorites'})
+    expect(within(level.closest('td')!).getAllByRole('button')).toEqual([level, menu, heart])
+    expect(heart.getAttribute('aria-pressed')).toBe('true')
+  })
+
   it('moves pronunciation below the term in a narrow panel without leaving an extra table column', () => {
     let resize!: (width: number) => void
     vi.stubGlobal('ResizeObserver', class {

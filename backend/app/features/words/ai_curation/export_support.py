@@ -1,8 +1,14 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from app.features.topics.api import count_active_topics, list_active_topics_page_rows
+from app.features.words.ai_curation.export_mapping import (
+    _source_topic_summary,
+    _topic_summary_from_row,
+    _word_to_export,
+    _word_to_lean_export,
+)
 from app.features.words.ai_curation.schemas import (
     AiCurationAllowedValues,
     AiCurationTopicListResponse,
@@ -10,15 +16,8 @@ from app.features.words.ai_curation.schemas import (
     AiCurationTopicWordsResponse,
     PaginationMeta,
 )
-from app.features.words.ai_curation.export_mapping import (
-    _source_topic_summary,
-    _topic_summary_from_row,
-    _word_to_export,
-    _word_to_lean_export,
-)
-from app.features.words.ai_curation.export_queries import (
-    _load_topic_words,
-    _topic_words_count_stmt,
+from app.features.words.ai_word_queries import (
+    load_topic_words,
 )
 from app.features.words.constants import (
     CEFR_LEVELS,
@@ -32,12 +31,13 @@ from app.features.words.model import Word, word_topics
 EXPORT_INSTRUCTIONS = [
     "Return valid JSON only. No markdown fences. No explanation.",
     "schema_version must be 'lexora.ai-curation.v2'.",
-    "To enrich existing words: use word_updates — include only id and the fields to change.",
-    "To add new words: use word_creates — include term, translations, and all applicable fields.",
-    "To move words between topics: use word_reassigns.",
-    "Skip words that already have 3 strong example sentences.",
+    "Copy source_topic.id to source_topic_id, keep exported_at and set dry_run to true.",
+    "Use word_updates with the id and only the fields to change. Include pronunciation_ipa for IPA.",
+    "Use word_creates with term, translation_entries, target_topic_refs and any other applicable fields.",
+    "Use word_reassigns to move words between topics.",
+    "For example enrichment, skip words that already have 3 strong example sentences.",
     "Use only allowed countability and part_of_speech values from allowed_values.",
-    "Do not create duplicates inside the same target topic.",
+    "Check for duplicates across the whole learning language, including other topics.",
 ]
 
 
@@ -64,8 +64,8 @@ def export_topic_words_page(
     page: int,
     page_size: int,
 ) -> AiCurationTopicWordsResponse:
-    total = db.scalar(_topic_words_count_stmt(subtree_topic_ids)) or 0
-    words = _load_topic_words(
+    exported_at = datetime.now(UTC)
+    total, words = load_topic_words(
         db,
         subtree_topic_ids,
         page=page,
@@ -73,7 +73,7 @@ def export_topic_words_page(
         needs_examples_only=False,
     )
     return AiCurationTopicWordsResponse(
-        exported_at=datetime.now(timezone.utc),
+        exported_at=exported_at,
         source_topic=_source_topic_summary(topic, total),
         pagination=PaginationMeta.build(page=page, page_size=page_size, total_items=total),
         allowed_values=AiCurationAllowedValues(
@@ -97,8 +97,8 @@ def export_topic_words_lean_page(
     *,
     needs_examples_only: bool,
 ) -> AiCurationTopicWordsLeanResponse:
-    total = db.scalar(_topic_words_count_stmt(subtree_topic_ids, needs_examples_only=needs_examples_only)) or 0
-    words = _load_topic_words(
+    exported_at = datetime.now(UTC)
+    total, words = load_topic_words(
         db,
         subtree_topic_ids,
         page=page,
@@ -107,7 +107,7 @@ def export_topic_words_lean_page(
     )
     return AiCurationTopicWordsLeanResponse(
         source_topic_id=topic.id,
-        exported_at=datetime.now(timezone.utc),
+        exported_at=exported_at,
         total_words=total,
         words=[_word_to_lean_export(word) for word in words],
     )

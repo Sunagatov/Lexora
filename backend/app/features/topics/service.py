@@ -6,61 +6,54 @@ from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from app.features.languages.catalog import learning_language
-from app.features.topics.constants import TOPIC_SLUG_MAX_LEN
 from app.features.topics.exceptions import (
-    InvalidTopicNameError as InvalidTopicNameError,
-)
-from app.features.topics.exceptions import (
-    InvalidTopicParentError as InvalidTopicParentError,
-)
-from app.features.topics.exceptions import (
-    MissingTopicsError as MissingTopicsError,
-)
-from app.features.topics.exceptions import (
-    TopicHasActiveChildrenError as TopicHasActiveChildrenError,
-)
-from app.features.topics.exceptions import (
-    TopicNameConflictError as TopicNameConflictError,
-)
-from app.features.topics.exceptions import (
-    TopicSlugConflictError as TopicSlugConflictError,
+    InvalidTopicNameError,
+    InvalidTopicParentError,
+    MissingTopicsError,
+    TopicHasActiveChildrenError,
+    TopicNameConflictError,
+    TopicSlugConflictError,
 )
 from app.features.topics.model import Topic
 from app.features.topics.repository import refresh_topic_for_write, soft_delete_topic
 from app.features.topics.repository import restore_topic as persist_topic_restore
 from app.features.topics.repository import update_topic as persist_topic_update
 from app.features.topics.rules import (
-    assert_active_topic_name_available as assert_active_topic_name_available,
-)
-from app.features.topics.rules import (
-    assert_slug_available as assert_slug_available,
-)
-from app.features.topics.rules import (
-    assert_topic_has_no_active_children as assert_topic_has_no_active_children,
-)
-from app.features.topics.rules import (
-    assert_topic_parent_valid as assert_topic_parent_valid,
-)
-from app.features.topics.rules import (
-    assert_topics_exist as assert_topics_exist,
-)
-from app.features.topics.rules import (
-    build_topic_slug as build_topic_slug,
+    assert_active_topic_name_available,
+    assert_slug_available,
+    assert_topic_has_no_active_children,
+    assert_topic_parent_valid,
+    assert_topics_exist,
+    build_topic_slug,
 )
 from app.features.topics.schemas import TopicCreate, TopicUpdate
 from app.features.topics.sidebar_stats import (
-    compute_topic_sidebar_stats as compute_topic_sidebar_stats,
+    compute_topic_sidebar_stats,
 )
 from app.features.words.api import assert_word_restore_allowed, lock_word_identities
-from app.shared.text import slugify as slugify
 from app.shared.transaction_locks import lock_language_transaction
 
-
-def _build_topic_slug(name: str) -> str:
-    slug = slugify(name, max_len=TOPIC_SLUG_MAX_LEN)
-    if not slug:
-        raise InvalidTopicNameError(name)
-    return slug
+__all__ = [
+    "InvalidTopicNameError",
+    "InvalidTopicParentError",
+    "MissingTopicsError",
+    "TopicHasActiveChildrenError",
+    "TopicNameConflictError",
+    "TopicSlugConflictError",
+    "assert_active_topic_name_available",
+    "assert_slug_available",
+    "assert_topic_has_no_active_children",
+    "assert_topic_parent_valid",
+    "assert_topics_exist",
+    "build_topic_slug",
+    "compute_topic_sidebar_stats",
+    "create_topic",
+    "create_topic_draft",
+    "create_topic_from_values",
+    "delete_topic",
+    "restore_topic",
+    "update_topic",
+]
 
 
 def _lock_topic_mutation(db: Session, topic: Topic | None = None, *, with_words: bool = False) -> None:
@@ -91,7 +84,7 @@ def create_topic(db: Session, payload: TopicCreate, *, commit: bool = True) -> T
     _lock_topic_mutation(db)
     if getattr(payload, "language", None) is not None and payload.language != learning_language(db):
         raise HTTPException(400, "Topic language must match the selected learning language")
-    server_slug = _build_topic_slug(payload.name)
+    server_slug = build_topic_slug(payload.name)
     assert_active_topic_name_available(db, payload.name)
     assert_slug_available(db, server_slug)
     assert_topic_parent_valid(db, payload.parent_topic_id)
@@ -161,11 +154,11 @@ def update_topic(db: Session, topic: Topic, payload: TopicUpdate, *, commit: boo
 
     if payload.slug is not None:
         if payload.slug != topic.slug:
-            normalized_slug = _build_topic_slug(payload.slug)
+            normalized_slug = build_topic_slug(payload.slug)
             payload.slug = normalized_slug
             assert_slug_available(db, normalized_slug, exclude_topic_id=topic.id)
     elif payload.name is not None and payload.name != topic.name:
-        derived_slug = _build_topic_slug(payload.name)
+        derived_slug = build_topic_slug(payload.name)
         assert_slug_available(db, derived_slug, exclude_topic_id=topic.id)
         payload.slug = derived_slug
 

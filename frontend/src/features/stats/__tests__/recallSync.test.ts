@@ -446,3 +446,35 @@ it('keeps legacy answers the server cannot verify and syncs a current checkpoint
   })
   expect(JSON.parse(String(requests[2][1]?.body)).attempts[0].word_created_at).toEqual(current.wordCreatedAt)
 })
+
+it('distinguishes an unavailable offline library from a real empty practice queue', async () => {
+  vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+  vi.mocked(readReplica).mockResolvedValueOnce(undefined).mockResolvedValueOnce({words: []} as unknown as Replica)
+  await expect(loadDueRecallWords('en', 'ru', new AbortController().signal)).rejects.toThrow(/library/i)
+  await expect(loadDueRecallWords('en', 'ru', new AbortController().signal)).resolves.toEqual([])
+  expect(networkRequest).not.toHaveBeenCalled()
+})
+
+it('does not present a recently answered word again when uploading fails without a saved library', async () => {
+  vi.mocked(readReplica).mockResolvedValue(undefined)
+  store.attempts = [attempt(1, {occurredAt: new Date().toISOString()})]
+  vi.mocked(networkRequest).mockImplementation(async <T>(path: string, init?: RequestInit) => {
+    if (init?.method === 'POST') throw new TypeError('Cannot upload')
+    return (path.endsWith('/due') ? [recallWord(1), recallWord(2)] : {attempts: []}) as T
+  })
+  const due = await loadDueRecallWords('en', 'ru', new AbortController().signal)
+  expect(due.map(word => word.id)).toEqual([2])
+  expect(await pendingRecallCount()).toBe(1)
+})
+
+it('uses only readable translations from the requested language in offline practice', async () => {
+  vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+  vi.mocked(readReplica).mockResolvedValue({words: [
+    recallWord(1, {translation_groups: {en: ['  ']}}),
+    recallWord(2, {translation_groups: {en: ['word', '  ']}}),
+    recallWord(3, {translation_language: 'en', translation_entries: ['another']}),
+    recallWord(4),
+  ]} as Replica)
+  const cards = await loadDueRecallWords('en', 'en', new AbortController().signal)
+  expect(cards.map(word => word.translation_entries)).toEqual([['word'], ['another']])
+})

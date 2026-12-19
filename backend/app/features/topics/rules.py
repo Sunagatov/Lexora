@@ -90,11 +90,15 @@ def assert_topic_parent_valid(
     seen: set[int] = set()
     current = parent
     while current.parent_topic_id is not None:
-        if current.parent_topic_id in seen:
-            break
+        if current.id in seen:
+            raise InvalidTopicParentError("Parent topic belongs to a circular hierarchy")
         seen.add(current.id)
         if exclude_topic_id is not None and current.parent_topic_id == exclude_topic_id:
             raise InvalidTopicParentError("Topic parent cannot be one of its descendants")
-        current = db.scalar(select(Topic).where(Topic.id == current.parent_topic_id, Topic.deleted_at.is_(None)).execution_options(populate_existing=True))
+        current = db.scalar(
+            select(Topic)
+            .where(Topic.id == current.parent_topic_id, Topic.deleted_at.is_(None), Topic.language == learning_language(db))
+            .execution_options(populate_existing=True)
+        )
         if current is None:
-            break
+            raise InvalidTopicParentError("Parent topic has an unavailable ancestor")

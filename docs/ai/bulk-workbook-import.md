@@ -8,7 +8,10 @@ return all row errors without creating an applicable batch.
 
 The sidebar Export action downloads one row per Word ID. The import dialog offers
 a blank template with current topic references. Existing topic-per-sheet exports
-and their `__lexora_meta` IDs remain accepted.
+and their `__lexora_meta` IDs remain accepted. When present, the hidden
+`_Lexora_Language` sheet must contain exactly one learning language and one
+translation language matching the selected library. Older files without this
+sheet use the selected languages.
 
 - `Words`: existing export columns plus `Topic IDs` and `Topics`. Separate
   translations, examples and topic references with newlines. Semicolons also
@@ -21,16 +24,20 @@ and their `__lexora_meta` IDs remain accepted.
   after upgrading: previews created before these fields were supported are stale.
 - Separate example blocks with blank lines, retaining the native/RU/EN lines
   inside each block. Older single-line and EN/RU formats remain accepted.
+  Russian and Tatar source examples may use Cyrillic without labels. A Russian
+  source line may also start with `RU:` in a Russian library.
 - `Topics`: `Topic ID`, `Topic`, `Parent ID`, `Description`. Existing IDs/names are
   references only. A referenced new name with a blank ID creates a topic. Parent
   ID must be an existing active topic. Imports do not rename, reparent or delete
   existing topics.
 - Limits: 10 MB, 50,000 worksheet rows, 50 columns per visible sheet. Formula cells
-  and duplicate recognized headers are rejected. Flat exports emit vocabulary as
+  and duplicate recognized headers are rejected. The reader checks streamed rows
+  even if the writer omitted sheet dimensions. Flat exports emit vocabulary as
   text, including strings beginning with `=`.
 
-Stable Word IDs confirm updates. Blank IDs match normalized English spelling and
-explicit POS. Noun/verb entries stay separate. Multiple senses, deleted matches
+Stable Word IDs confirm updates. Blank IDs match normalized spelling and explicit
+POS in the selected language. Noun/verb entries stay separate. Supply the POS for
+each sense when creating multiple entries with the same spelling. Multiple senses, deleted matches
 or different translations/definitions without an ID require review. Repeated
 identical rows combine topic memberships; conflicting nonempty values are errors.
 
@@ -38,7 +45,9 @@ identical rows combine topic memberships; conflicting nonempty values are errors
 
 - `add` (default): add new words and missing topic links; preserve existing content.
 - `content`: also update nonempty content cells. Blank cells and omitted columns
-  preserve data. Use the word editor for intentional field clearing.
+  preserve data. A translation cell containing only separators is an error.
+  An unedited export preserves literal semicolons and multiline entries when the
+  cell matches the stored text. Use the word editor for intentional field clearing.
 - Both preserve learning progress, queues, IDs and unrelated metadata. New words
   start at Weak. Exported Knowledge cells are validated but never applied.
 - Warnings flag fewer than the requested translations (default four, configurable
@@ -49,8 +58,9 @@ identical rows combine topic memberships; conflicting nonempty values are errors
 ## Apply, retries and recovery
 
 `WorkbookImportBatch` stores parsed input, the reviewed before/after plan and its
-hash. Apply requires its UUID/hash, rechecks current content under row locks and
-returns 409 for stale plans. New learning activity alone does not stale a content
+hash. Apply requires its UUID/hash. It reloads the receipt, topic identities and
+current word content under lock, including relationships cached by the database
+session. It returns 409 for stale plans. New learning activity alone does not stale a content
 preview. PostgreSQL advisory locking coordinates identity checks with word
 creates/updates and JSON bulk writes.
 
@@ -78,7 +88,8 @@ and apply. Explicit programmatic `import_words_workbook` callers use the same sa
 planner, preserving progress/blanks. The operator content synchronization command
 retains its separate reviewed-hash, protected-data and recovery contracts.
 
-Tests: `backend/tests/features/test_crud_workbook_flow.py` and
+The regression suites include `backend/tests/features/test_crud_workbook_flow.py`,
+`backend/tests/features/words/test_workbook_integrity.py` and
 `frontend/src/features/words/__tests__/WorkbookImportDialog.test.tsx`. Coverage
 includes 7,000 new words, POS distinctions, shared topics, stale previews, safe
 retries, rollback after a mid-apply failure, progress preservation, malformed rows,

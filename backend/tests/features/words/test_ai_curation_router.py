@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import UTC
 from unittest.mock import MagicMock
 
 import pytest
@@ -7,30 +8,29 @@ from fastapi import HTTPException
 
 from app.features.words.ai_curation import router as ai_curation_router
 from app.features.words.ai_curation.schemas import (
+    AiCurationAllowedValues,
     AiCurationImportRequest,
     AiCurationImportResponse,
     AiCurationTopicListResponse,
     AiCurationTopicSummary,
     AiCurationTopicWordsResponse,
-    AiCurationAllowedValues,
     AiCurationWord,
     PaginationMeta,
 )
 from app.features.words.ai_curation.service import AiCurationImportError
-
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
 
 def _topic_summary(**kwargs):
-    defaults = dict(id=1, name="Banking", slug="banking", description=None, is_active=True, word_count=3)
+    defaults = {"id": 1, "name": "Banking", "slug": "banking", "description": None, "is_active": True, "word_count": 3}
     defaults.update(kwargs)
     return AiCurationTopicSummary(**defaults)
 
 
 def _pagination(**kwargs):
-    defaults = dict(page=1, page_size=50, total_items=1, total_pages=1, has_next=False, has_prev=False)
+    defaults = {"page": 1, "page_size": 50, "total_items": 1, "total_pages": 1, "has_next": False, "has_prev": False}
     defaults.update(kwargs)
     return PaginationMeta(**defaults)
 
@@ -73,9 +73,9 @@ def _word():
 
 
 def _words_response():
-    from datetime import datetime, timezone
+    from datetime import datetime
     return AiCurationTopicWordsResponse(
-        exported_at=datetime(2025, 1, 1, 12, 0, 0, tzinfo=timezone.utc),
+        exported_at=datetime(2025, 1, 1, 12, 0, 0, tzinfo=UTC),
         source_topic=_topic_summary(),
         pagination=_pagination(total_items=1),
         allowed_values=AiCurationAllowedValues(
@@ -91,19 +91,19 @@ def _words_response():
 
 
 def _import_response(**kwargs):
-    defaults = dict(
-        source_topic_id=1,
-        source_topic_name="Banking",
-        dry_run=False,
-        created_topics=[],
-        created_words=0,
-        updated_words=0,
-        reassigned_words=0,
-        unchanged=0,
-        created_word_ids=[],
-        updated_word_ids=[],
-        reassigned_word_ids=[],
-    )
+    defaults = {
+        "source_topic_id": 1,
+        "source_topic_name": "Banking",
+        "dry_run": False,
+        "created_topics": [],
+        "created_words": 0,
+        "updated_words": 0,
+        "reassigned_words": 0,
+        "unchanged": 0,
+        "created_word_ids": [],
+        "updated_word_ids": [],
+        "reassigned_word_ids": [],
+    }
     defaults.update(kwargs)
     return AiCurationImportResponse(**defaults)
 

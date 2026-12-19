@@ -4,6 +4,7 @@ import pytest
 from fastapi import HTTPException
 
 from app.features.topics import router as topic_router
+from app.features.topics.refinement_schemas import TopicAuditResponse, TopicSplitPlanRequest
 from app.features.topics.schemas import TopicCreate, TopicUpdate
 from app.features.topics.service import (
     InvalidTopicNameError,
@@ -12,7 +13,6 @@ from app.features.topics.service import (
     TopicNameConflictError,
     TopicSlugConflictError,
 )
-from app.features.topics.refinement_schemas import TopicAuditResponse, TopicSplitPlanRequest
 
 
 def test_get_topic_raises_404_when_missing(monkeypatch) -> None:

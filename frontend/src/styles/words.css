@@ -96,23 +96,29 @@
 
 .word-row.level-unset { --level-color: #cbd5e1; }
 .word-row.level-1 { --level-color: #dc2626; }
-.word-row.level-1 td { background: #fef2f2; }
+.word-row.level-1 td,
+.dictionary-word-row.level-1 { background: #fef2f2; }
 .word-row.level-3 { --level-color: #7c3aed; }
-.word-row.level-3 td { background: #f5f3ff; }
+.word-row.level-3 td,
+.dictionary-word-row.level-3 { background: #f5f3ff; }
 .word-row.level-4 { --level-color: #059669; }
 .word-row.level-4 td { background: #ecfdf5; }
 /* Level 5 Parked — dashed grey stripe, reduced opacity */
 .word-row.level-5 { --level-color: #cbd5e1; }
-.word-row.level-5 td { background: #f8fafc; }
+.word-row.level-5 td,
+.dictionary-word-row.level-5 { background: #f8fafc; }
 .word-row.level-5 td:first-child { box-shadow: none; border-left: 4px dashed #cbd5e1; }
 .word-row.level-5:hover td:first-child,
 .word-row.level-5.word-row-panel-active td:first-child { border-left-width: 6px; }
 .word-row.level-5 { opacity: 0.65; }
 
-:root[color-scheme="dark"] .word-row.level-1 td { background: #1c1517; }
-:root[color-scheme="dark"] .word-row.level-3 td { background: #1a1520; }
+:root[color-scheme="dark"] .word-row.level-1 td,
+:root[color-scheme="dark"] .dictionary-word-row.level-1 { background: #1c1517; }
+:root[color-scheme="dark"] .word-row.level-3 td,
+:root[color-scheme="dark"] .dictionary-word-row.level-3 { background: #1a1520; }
 :root[color-scheme="dark"] .word-row.level-4 td { background: #131c17; }
-:root[color-scheme="dark"] .word-row.level-5 td { background: #1a1c1e; }
+:root[color-scheme="dark"] .word-row.level-5 td,
+:root[color-scheme="dark"] .dictionary-word-row.level-5 { background: #1a1c1e; }
 
 .word-row:is(:hover, :focus-within, .word-row-panel-active) td {
   background: #e0e7ff;
@@ -141,11 +147,7 @@
 
 .word-table-term .wdp-speak-btn {
   flex: none;
-}
-
-.word-cell-word .wdp-speak-btn {
-  margin-left: 6px;
-  vertical-align: middle;
+  margin-inline-start: 0;
 }
 
 .word-cell-details {

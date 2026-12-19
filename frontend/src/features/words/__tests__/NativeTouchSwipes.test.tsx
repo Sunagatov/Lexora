@@ -5,7 +5,7 @@ import {useMixSwipe} from '@/features/smart-review/hooks/useMixSwipe'
 function Card({save, disabled = false, click = () => {}}: {save: (level: 4 | 5) => void; disabled?: boolean; click?: () => void}) {
   const {offset, ready, dragging, ...events} = useWordSwipe(save, disabled)
   return <article {...events} data-testid="card" data-offset={offset} data-ready={ready} data-dragging={dragging}>
-    <a onClick={click}>word</a><button onClick={click}>Favorite</button><input aria-label="excluded" /><button>Pronounce</button><button>Level</button><button>Menu</button><a href="/settings">Settings</a>
+    <a onClick={click}>word</a><button onClick={click}>Favorite</button><input aria-label="excluded" /><button>Pronounce</button><button>Level</button><button>Menu</button><a href="#settings">Settings</a>
   </article>
 }
 function finger(target: Element, x: number, y: number, id = 1): Touch {

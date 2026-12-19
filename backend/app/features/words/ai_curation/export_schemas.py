@@ -5,7 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from app.features.words.ai_curation.schema_support import PaginationMeta, SCHEMA_VERSION
+from app.features.words.ai_curation.schema_support import SCHEMA_VERSION, PaginationMeta
 
 
 class AiCurationTopicSummary(BaseModel):
@@ -35,6 +35,7 @@ class AiCurationWord(BaseModel):
     topic_ids: list[int]
     term: str
     language: str
+    pronunciation_ipa: str | None = None
     definition: str | None
     translation_entries: list[str]
     pattern: str | None

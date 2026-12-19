@@ -10,6 +10,9 @@ export function offlinePlugin(): Plugin {
       this.emitFile({type: 'asset', fileName: 'sw.js', source: `
 const CACHE = 'lexora-shell-${version}';
 const FILES = ${JSON.stringify(files)};
+async function olderShells() {
+  return (await caches.keys()).filter(key => key !== CACHE && key.startsWith('lexora-shell-'));
+}
 self.addEventListener('install', event => event.waitUntil((async () => {
   const cache = await caches.open(CACHE);
   await cache.addAll(FILES.map(url => new Request(url, {cache: 'reload'})));
@@ -17,8 +20,8 @@ self.addEventListener('install', event => event.waitUntil((async () => {
 })()));
 self.addEventListener('activate', event => event.waitUntil((async () => {
   // Retain the previous shell while already-open tabs finish using it.
-  const keys = (await caches.keys()).filter(key => key.startsWith('lexora-shell-'));
-  await Promise.all(keys.slice(0, -2).map(key => caches.delete(key)));
+  const older = await olderShells();
+  await Promise.all(older.slice(0, -1).map(key => caches.delete(key)));
   await self.clients.claim();
 })()));
 self.addEventListener('fetch', event => {
@@ -34,6 +37,15 @@ self.addEventListener('fetch', event => {
     })());
   } else if (FILES.includes(url.pathname)) {
     event.respondWith(caches.open(CACHE).then(async cache => (await cache.match(url.pathname)) || fetch(request)));
+  } else if (url.pathname.startsWith('/assets/')) {
+    // An already-open tab may still request chunks named by its previous build.
+    event.respondWith((async () => {
+      for (const key of await olderShells()) {
+        const cached = await (await caches.open(key)).match(url.pathname);
+        if (cached) return cached;
+      }
+      return fetch(request);
+    })());
   }
 });
 `})

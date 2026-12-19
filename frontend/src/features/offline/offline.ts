@@ -84,7 +84,7 @@ function newMix(replica: Replica): StudyQueue {
 
 function readMix(replica: Replica, mix: StudyQueue): StudyQueue {
   const itemWordIds = new Set(mix.items.map(item => item.word_id))
-  const words = new Map(replica.words.filter(word => !word.deleted_at && itemWordIds.has(word.id)).map(word => [word.id, word]))
+  const words = new Map(replica.words.filter(word => !word.deleted_at && inLanguage(word) && itemWordIds.has(word.id)).map(word => [word.id, word]))
   const topicIds = activeTopicIds(replica)
   const items = mix.items.flatMap(item => {
     const word = words.get(item.word_id)
@@ -140,15 +140,18 @@ async function localRequest(replica: Replica, url: URL, method: string, init: Re
     }
     return mix
   }
-  const scope = scopedReplica(replica)
   const body = typeof init.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : {}
   if (method === 'GET') {
     if (route === '/api/config/public') return replica.public_config ?? {trash_retention_days: 30}
     if (route === '/api/words') return listWords(replica, params)
-    if (route === '/api/topics') return scope.topics.filter(t => !t.deleted_at).sort((a, b) => a.name.localeCompare(b.name))
     if (route === '/api/topics/sidebar-stats') return sidebarStats(replica)
     if (route === '/api/words/summary') return wordSummary(replica, params)
-    if (route === '/api/trash/words') return scope.words.filter(w => w.deleted_at).map(w => visibleWord(replica, w))
+    const scope = scopedReplica(replica)
+    if (route === '/api/topics') return scope.topics.filter(t => !t.deleted_at).sort((a, b) => a.name.localeCompare(b.name))
+    if (route === '/api/trash/words') {
+      const visible = activeTopicIds(scope)
+      return scope.words.filter(w => w.deleted_at).map(w => visibleWord(scope, w, visible))
+    }
     if (route === '/api/trash/topics') return scope.topics.filter(t => t.deleted_at)
     const match = route.match(entryPath)
     if (match) {

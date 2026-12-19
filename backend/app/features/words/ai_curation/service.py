@@ -10,7 +10,7 @@ from app.features.words.ai_curation import import_service as _import_service
 from app.features.words.ai_curation.common import AiCurationImportError as _AiCurationImportError
 from app.features.words.ai_curation.common import _get_topic
 from app.features.words.ai_curation.export_support import (
-    EXPORT_INSTRUCTIONS as EXPORT_INSTRUCTIONS,
+    EXPORT_INSTRUCTIONS,
 )
 from app.features.words.ai_curation.export_support import (
     export_topic_words_lean_page as _export_topic_words_lean_page,
@@ -28,6 +28,21 @@ from app.features.words.ai_curation.schemas import (
     AiCurationTopicWordsResponse,
 )
 from app.shared.logging_utils import log_audit_event
+
+__all__ = [
+    "EXPORT_INSTRUCTIONS",
+    "AiCurationImportError",
+    "DuplicateWordInTopicError",
+    "InvalidTopicNameError",
+    "TopicSlugConflictError",
+    "create_topic",
+    "create_word",
+    "export_topic_words_lean_page",
+    "export_topic_words_page",
+    "import_ai_curation",
+    "list_topics_page",
+    "update_word",
+]
 
 logger = logging.getLogger(__name__)
 

@@ -7,11 +7,11 @@ from uuid import uuid4
 REQUEST_ID_HEADER = "X-Request-ID"
 CORRELATION_ID_HEADER = "X-Correlation-ID"
 
-_request_context: ContextVar[dict[str, Any]] = ContextVar("request_context", default={})
+_request_context: ContextVar[dict[str, Any]] = ContextVar("request_context")
 
 
 def bind_request_context(**values: Any):
-    current = dict(_request_context.get())
+    current = dict(_request_context.get({}))
     current.update({key: value for key, value in values.items() if value is not None})
     return _request_context.set(current)
 
@@ -21,7 +21,7 @@ def clear_request_context(token) -> None:
 
 
 def get_request_context() -> dict[str, Any]:
-    return dict(_request_context.get())
+    return dict(_request_context.get({}))
 
 
 def reset_request_context() -> None:

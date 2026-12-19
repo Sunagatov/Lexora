@@ -2,6 +2,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from app.features.topics import rules as topic_rules
 from app.features.topics import service as topic_service
 from app.features.topics.model import Topic
 from app.features.topics.schemas import TopicCreate, TopicUpdate
@@ -59,7 +60,7 @@ def test_create_topic_slugifies_and_persists(monkeypatch) -> None:
     db.scalar.return_value = None
     payload = TopicCreate(name="Daily Routine", description="desc", parent_topic_id=7, is_active=False)
 
-    monkeypatch.setattr(topic_service, "slugify", lambda value, max_len: "daily-routine")
+    monkeypatch.setattr(topic_rules, "slugify", lambda value, max_len: "daily-routine")
     slug_check = MagicMock()
     monkeypatch.setattr(topic_service, "assert_slug_available", slug_check)
     parent_check = MagicMock()
@@ -84,7 +85,7 @@ def test_create_topic_raises_when_generated_slug_is_empty(monkeypatch) -> None:
     db = MagicMock()
     payload = TopicCreate(name="!!!")
 
-    monkeypatch.setattr(topic_service, "slugify", lambda value, max_len: "")
+    monkeypatch.setattr(topic_rules, "slugify", lambda value, max_len: "")
 
     with pytest.raises(topic_service.InvalidTopicNameError) as exc_info:
         topic_service.create_topic(db, payload)
@@ -96,7 +97,7 @@ def test_create_topic_rejects_duplicate_active_name(monkeypatch) -> None:
     db = MagicMock()
     payload = TopicCreate(name="Travel")
 
-    monkeypatch.setattr(topic_service, "slugify", lambda value, max_len: "travel")
+    monkeypatch.setattr(topic_rules, "slugify", lambda value, max_len: "travel")
     monkeypatch.setattr(topic_service, "assert_slug_available", MagicMock())
     db.scalars.return_value.all.return_value = [Topic(id=9, name="Travel", slug="travel")]
 
@@ -111,7 +112,7 @@ def test_update_topic_normalizes_new_slug_and_checks_availability(monkeypatch) -
     topic = MagicMock(spec=Topic, id=5, slug="old-slug")
     payload = TopicUpdate(slug="New Slug")
 
-    monkeypatch.setattr(topic_service, "slugify", lambda value, max_len: "new-slug")
+    monkeypatch.setattr(topic_rules, "slugify", lambda value, max_len: "new-slug")
     slug_check = MagicMock()
     monkeypatch.setattr(topic_service, "assert_slug_available", slug_check)
 
@@ -154,7 +155,7 @@ def test_update_topic_renaming_without_explicit_slug_updates_slug(monkeypatch) -
     topic = MagicMock(spec=Topic, id=5, name="Old Name", slug="old-name")
     payload = TopicUpdate(name="New Name")
 
-    monkeypatch.setattr(topic_service, "slugify", lambda value, max_len: "new-name")
+    monkeypatch.setattr(topic_rules, "slugify", lambda value, max_len: "new-name")
     slug_check = MagicMock()
     monkeypatch.setattr(topic_service, "assert_slug_available", slug_check)
 
@@ -179,7 +180,7 @@ def test_update_topic_raises_when_slug_produces_empty_string(monkeypatch) -> Non
     topic = MagicMock(spec=Topic, id=5, slug="old-slug")
     payload = TopicUpdate(slug="!!!")
 
-    monkeypatch.setattr(topic_service, "slugify", lambda value, max_len: "")
+    monkeypatch.setattr(topic_rules, "slugify", lambda value, max_len: "")
 
     with pytest.raises(topic_service.InvalidTopicNameError) as exc_info:
         topic_service.update_topic(db, topic, payload)

@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import cast
 
-from app.scripts import deduplicate_words
 from app.features.words.model import Word
+from app.scripts import deduplicate_words
 
 
 def _topic(topic_id: int):
@@ -59,21 +59,21 @@ def test_pick_canonical_prefers_active_highest_level_then_latest_update() -> Non
         word_id=1,
         term="wolf",
         knowledge_level=3,
-        updated_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        updated_at=datetime(2026, 1, 1, tzinfo=UTC),
         topics=[_topic(1)],
     )
     latest = _word(
         word_id=2,
         term="wolf",
         knowledge_level=3,
-        updated_at=datetime(2026, 1, 3, tzinfo=timezone.utc),
+        updated_at=datetime(2026, 1, 3, tzinfo=UTC),
         topics=[_topic(1)],
     )
     deleted = _word(
         word_id=3,
         term="wolf",
         knowledge_level=5,
-        updated_at=datetime(2026, 1, 4, tzinfo=timezone.utc),
+        updated_at=datetime(2026, 1, 4, tzinfo=UTC),
         deleted_at=object(),
         topics=[_topic(2)],
     )
@@ -88,7 +88,7 @@ def test_build_merge_plan_unions_entries_topics_and_detects_conflicts() -> None:
         word_id=10,
         term="Wolf",
         knowledge_level=3,
-        updated_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        updated_at=datetime(2026, 1, 1, tzinfo=UTC),
         topics=[_topic(1)],
         translation_entries=["волк", "хищник"],
         example_entries=["A wolf howls."],
@@ -99,7 +99,7 @@ def test_build_merge_plan_unions_entries_topics_and_detects_conflicts() -> None:
         word_id=11,
         term=" wolf ",
         knowledge_level=4,
-        updated_at=datetime(2026, 1, 2, tzinfo=timezone.utc),
+        updated_at=datetime(2026, 1, 2, tzinfo=UTC),
         topics=[_topic(2)],
         translation_entries=["ВОЛК", "зверь"],
         example_entries=["A wolf hunts in packs."],

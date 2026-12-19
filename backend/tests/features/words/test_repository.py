@@ -3,9 +3,9 @@ from __future__ import annotations
 from unittest.mock import MagicMock
 
 from app.features.topics.model import Topic
-from app.features.words.model import Word
 from app.features.words import repository as word_repository
 from app.features.words.constants import PROGRESS_SOURCE_SMART_REVIEW
+from app.features.words.model import Word
 from app.features.words.schemas import WordCreate, WordUpdate
 
 

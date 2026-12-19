@@ -2,7 +2,13 @@ from __future__ import annotations
 
 from app.features.topics import refinement_audit as _audit
 from app.features.topics import refinement_planner as _planner
-from app.features.topics.repository import get_all_topics, get_all_topics_with_words, get_topic_by_id_with_words
+from app.features.topics.repository import (
+    get_all_topics,
+    get_all_topics_with_words,
+    get_topic_by_id_with_words,
+)
+
+
 def build_topic_audit(db):
     return _audit.build_topic_audit(
         db,
@@ -29,6 +35,8 @@ def _merge_target_key(*args, **kwargs):
 
 
 def _topic_name_similarity(left, right):
-    from app.features.topics.refinement_clusters import _topic_name_similarity as _clusters_topic_name_similarity
+    from app.features.topics.refinement_clusters import (
+        _topic_name_similarity as _clusters_topic_name_similarity,
+    )
 
     return _clusters_topic_name_similarity(left, right)

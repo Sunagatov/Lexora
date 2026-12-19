@@ -74,10 +74,10 @@ def compute_topic_sidebar_stats(db: Session) -> TopicSidebarStatsResponse:
     )
 
 
-def _collect_ancestors(topic_id: int, topics_by_id: dict[int, Topic]) -> list[int]:
-    ancestors = [topic_id]
+def _collect_ancestors(topic_id: int, topics_by_id: dict[int, Topic]) -> set[int]:
+    ancestors = {topic_id}
     parent_id = topics_by_id[topic_id].parent_topic_id
-    while parent_id is not None and parent_id in topics_by_id:
-        ancestors.append(parent_id)
+    while parent_id in topics_by_id and parent_id not in ancestors:
+        ancestors.add(parent_id)
         parent_id = topics_by_id[parent_id].parent_topic_id
     return ancestors

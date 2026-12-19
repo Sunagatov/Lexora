@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
+from openpyxl import Workbook
 from pydantic import ValidationError
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import IntegrityError
@@ -13,7 +14,6 @@ from app.features.smart_review.service import _level_buckets
 from app.features.words.schemas import WordCreate, WordUpdate
 from app.features.words.workbook.workbook_styling import _add_validations, _create_lists_sheet
 from app.scripts.xlsx_mapping import parse_knowledge_level
-from openpyxl import Workbook
 
 
 def test_legacy_api_and_spreadsheet_inputs_become_okay():

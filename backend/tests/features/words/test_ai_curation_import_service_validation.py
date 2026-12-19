@@ -1,14 +1,19 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone, timedelta
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+from pydantic import ValidationError
 
 from app.features.topics.service import InvalidTopicNameError, TopicSlugConflictError
 from app.features.words.ai_curation import service as ai_curation_service
-from app.features.words.ai_curation.schemas import AiCurationImportRequest, CreateTopicOperation, WordUpdateV2
+from app.features.words.ai_curation.schemas import (
+    AiCurationImportRequest,
+    CreateTopicOperation,
+    WordUpdateV2,
+)
 from app.features.words.ai_curation.service import AiCurationImportError
 
 
@@ -111,7 +116,7 @@ def test_import_remove_all_topics_raises_error(monkeypatch) -> None:
 
 
 def test_schema_rejects_invalid_countability() -> None:
-    with pytest.raises(Exception, match="countability"):
+    with pytest.raises(ValidationError, match="countability"):
         AiCurationImportRequest(
             source_topic_id=1,
             word_operations=[{"op": "update_existing_word", "id": 1, "term": "cash", "countability": "Sometimes"}],
@@ -119,7 +124,7 @@ def test_schema_rejects_invalid_countability() -> None:
 
 
 def test_schema_rejects_invalid_part_of_speech() -> None:
-    with pytest.raises(Exception):
+    with pytest.raises(ValidationError, match="part_of_speech"):
         AiCurationImportRequest(
             source_topic_id=1,
             word_operations=[{"op": "create_new_word", "target_topic_refs": [{"topic_id": 1}], "term": "bond", "translation_entries": ["облигация"], "part_of_speech": "emoji"}],
@@ -127,7 +132,7 @@ def test_schema_rejects_invalid_part_of_speech() -> None:
 
 
 def test_topic_ref_requires_exactly_one_field() -> None:
-    with pytest.raises(Exception, match="Exactly one"):
+    with pytest.raises(ValidationError, match="Exactly one"):
         AiCurationImportRequest(
             source_topic_id=1,
             word_operations=[{"op": "create_new_word", "target_topic_refs": [{"topic_id": 1, "client_key": "both"}], "term": "bond", "translation_entries": ["облигация"]}],
@@ -135,14 +140,14 @@ def test_topic_ref_requires_exactly_one_field() -> None:
 
 
 def test_word_update_v2_rejects_explicit_null_translations() -> None:
-    with pytest.raises(Exception, match="Extra inputs are not permitted"):
+    with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
         WordUpdateV2(id=1, translations=None)
 
 
 def test_import_stale_update_rejected_when_word_modified_after_export(monkeypatch) -> None:
     source = _make_topic()
     word = _make_word(id=10, term="mortgage")
-    export_time = datetime(2025, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
+    export_time = datetime(2025, 1, 1, 12, 0, 0, tzinfo=UTC)
     word.updated_at = export_time + timedelta(hours=1)
 
     db = MagicMock()
@@ -165,7 +170,7 @@ def test_import_stale_update_rejected_when_word_modified_after_export(monkeypatc
 def test_import_stale_check_skipped_when_exported_at_is_none(monkeypatch) -> None:
     source = _make_topic()
     word = _make_word(id=10, term="mortgage")
-    word.updated_at = datetime(2099, 1, 1, tzinfo=timezone.utc)
+    word.updated_at = datetime(2099, 1, 1, tzinfo=UTC)
 
     db = MagicMock()
     db.scalar.return_value = source
@@ -188,7 +193,7 @@ def test_import_stale_check_skipped_when_exported_at_is_none(monkeypatch) -> Non
 def test_import_stale_reassign_rejected_when_word_modified_after_export(monkeypatch) -> None:
     source = _make_topic(id=1)
     word = _make_word(id=10, term="mortgage", topics=[source])
-    export_time = datetime(2025, 6, 1, 10, 0, 0, tzinfo=timezone.utc)
+    export_time = datetime(2025, 6, 1, 10, 0, 0, tzinfo=UTC)
     word.updated_at = export_time + timedelta(minutes=30)
 
     db = MagicMock()

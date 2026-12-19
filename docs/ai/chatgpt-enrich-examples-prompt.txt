@@ -2,7 +2,7 @@ Take this Lexora export JSON and return ONLY a valid Lexora v2 import JSON.
 
 Goal:
 - If the export includes example-completeness hints, skip words that already have 3 strong examples.
-- For every word in the export, add exactly 3 natural English example sentences.
+- For each word needing enrichment, provide a complete set of exactly 3 natural English example sentences. Keep strong existing examples in that set.
 - Put them into example_entries as an array of exactly 3 strings.
 - Each sentence must use the target word naturally.
 - Prefer model-written examples over templated filler.
@@ -11,18 +11,16 @@ Goal:
 Rules:
 - Return JSON only. No markdown fences. No explanation.
 - Use schema_version "lexora.ai-curation.v2".
-- Keep source_topic_id from the export unchanged.
+- Use source_topic_id from the lean export or source_topic.id from the full export.
 - Keep exported_at from the export unchanged.
-- Use word_updates — one entry per word.
-- Each entry needs only: id and example_entries.
-- Do not include any other fields.
+- Use word_updates with one entry per word that needs changes.
+- Each entry must contain only id and example_entries.
 - No Russian in the examples.
 - Keep examples concise, natural, practical, and vocabulary-app friendly.
 - Do not rewrite words that already have 3 strong examples unless the existing examples are weak or repetitive.
 - Vary sentence structure so the three examples do not feel repetitive.
 - If a word has multiple senses, use the sense that best fits the topic and stay consistent.
 - Keep the examples B1-C1 and suitable for everyday learning use.
-- Prefer model-written examples over deterministic template fillers.
 
 Return JSON in this exact shape:
 {

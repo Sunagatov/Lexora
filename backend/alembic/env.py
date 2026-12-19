@@ -2,19 +2,18 @@ from __future__ import annotations
 
 from logging.config import fileConfig
 
-from alembic import context
-from sqlalchemy import text
-from sqlalchemy import engine_from_config, pool
+from sqlalchemy import engine_from_config, pool, text
 
-from app.shared.config import settings
-from app.shared.db import Base
-from app.features.topics.model import Topic  # noqa: F401
-from app.features.words.model import Word  # noqa: F401
-from app.features.smart_review.model import StudyQueue, StudyQueueItem  # noqa: F401
-from app.features.stats.model import AppUsageEvent  # noqa: F401
+from alembic import context
+from app.features.auth.model import AuthSession, LoginAttemptBucket  # noqa: F401
 from app.features.offline.model import OfflineReceipt  # noqa: F401
 from app.features.preferences.model import AppPreferences  # noqa: F401
-from app.features.auth.model import AuthSession, LoginAttemptBucket  # noqa: F401
+from app.features.smart_review.model import StudyQueue, StudyQueueItem  # noqa: F401
+from app.features.stats.model import AppUsageEvent  # noqa: F401
+from app.features.topics.model import Topic  # noqa: F401
+from app.features.words.model import Word  # noqa: F401
+from app.shared.config import settings
+from app.shared.db import Base
 
 config = context.config
 config.set_main_option("sqlalchemy.url", settings.database_url)

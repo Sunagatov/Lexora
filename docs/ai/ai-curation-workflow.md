@@ -36,7 +36,17 @@ Use these top-level arrays for all new payloads:
 - `word_creates`
 - `word_reassigns`
 
-The old `word_operations` array is legacy compatibility only. Do not present it as the recommended current payload.
+Each request can create up to 50 topics. Each word array can contain up to 500
+operations, including any converted from the legacy `word_operations` array.
+
+Use the current learning library with Russian translations selected. For English
+translations use workbook preview and apply. For a full export, copy
+`source_topic.id` to `source_topic_id`. A lean export already uses
+`source_topic_id`. Copy `exported_at` unchanged so Lexora can reject stale edits.
+
+Set `dry_run` to true first. The preview validates the same writes and rolls
+them back. New IDs are available only after applying the import. If nothing
+needs changing, skip the request. Empty batches are invalid.
 
 ### Examples-Only Enrichment
 
@@ -59,7 +69,10 @@ The old `word_operations` array is legacy compatibility only. Do not present it 
 }
 ```
 
-`word_updates` is sparse. Include `id` and only fields that should change.
+Include `id` and only the fields that should change. If supplied, `term` must
+match the saved spelling. Omit progress fields when editing content. The importer
+preserves unchanged lists and their links to other words. Both creates and updates
+accept `pronunciation_ipa` up to 255 characters. The full export includes it when present.
 
 ### Creating Topics And Words
 
@@ -82,10 +95,10 @@ The old `word_operations` array is legacy compatibility only. Do not present it 
     {
       "target_topic_refs": [{"client_key": "retail-banking"}],
       "term": "collateral",
-      "translations": "залог",
+      "pronunciation_ipa": "/kəˈlætərəl/",
       "translation_entries": ["залог", "обеспечение"],
       "part_of_speech": "noun",
-      "countability": "Uncountable",
+      "countability": "uncountable",
       "example_entries": [
         "The bank asked for collateral before approving the loan.",
         "His car was used as collateral for the debt.",
@@ -97,6 +110,10 @@ The old `word_operations` array is legacy compatibility only. Do not present it 
 ```
 
 ### Reassigning Words
+
+Supply positive topic IDs. Keep at least one active topic per word. A single
+operation cannot both add and remove the same topic. To link an existing word
+to a second topic, add a reference and omit the removal list.
 
 ```json
 {

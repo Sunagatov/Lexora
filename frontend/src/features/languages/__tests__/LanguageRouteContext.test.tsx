@@ -9,7 +9,10 @@ vi.mock('@/features/preferences/api', () => ({
     setLanguagePreferences({...languagePreferences(), ...patch}),
 }))
 
-afterEach(() => {onLanguageChange(() => {});setLanguagePreferences({language: 'en', translationLanguage: 'ru'})})
+afterEach(() => {
+  onLanguageChange(() => {})
+  act(() => setLanguagePreferences({language: 'en', translationLanguage: 'ru'}))
+})
 
 function Probe() {
   const preferences = useSyncExternalStore(subscribeLanguages, languagePreferences)

@@ -1,14 +1,13 @@
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy.orm import Session
 
-from app.shared.deps import get_db, verify_api_key
-from app.features.words.schemas import BulkImportResponse, WordBulkCreate
 from app.features.words.bulk import (
     BulkInvalidTopicNameError,
     BulkSlugConflictError,
     BulkTopicInTrashError,
     bulk_import,
 )
+from app.features.words.schemas import BulkImportResponse, WordBulkCreate
+from app.shared.deps import Database, verify_api_key
 
 router = APIRouter(prefix="/api/words", tags=["words"])
 
@@ -19,7 +18,7 @@ router = APIRouter(prefix="/api/words", tags=["words"])
     status_code=status.HTTP_201_CREATED,
     dependencies=[Depends(verify_api_key)],
 )
-def bulk_create_words(payload: WordBulkCreate, db: Session = Depends(get_db)) -> BulkImportResponse:
+def bulk_create_words(payload: WordBulkCreate, db: Database) -> BulkImportResponse:
     """Create or reuse a topic by name, then insert words skipping duplicates.
     Secured by X-Api-Key header."""
     try:

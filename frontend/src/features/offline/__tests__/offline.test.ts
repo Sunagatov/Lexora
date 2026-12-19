@@ -169,3 +169,43 @@ it('carries the server-assigned creation time into later queued edits for an off
   expect(replica.words[0]).toMatchObject({id: 21, created_at: created})
   expect(replica.changes[replica.changes.length - 1]).toMatchObject({before: {id: 21, created_at: created}})
 })
+
+it('keeps each word once per ancestor, stops at cycles and hides other languages', () => {
+  const replica = setup()
+  changeItem(replica, 'topic', 'create', -1, {name: 'Traits', parent_topic_id: -1})
+  changeItem(replica, 'topic', 'create', -1, {name: 'Empty'})
+  changeItem(replica, 'word', 'create', -1, {term: 'calm', topic_ids: [-3], knowledge_level: 4, is_favorite: true})
+  replica.topics.push({...replica.topics[0], id: 20, language: 'de', parent_topic_id: -1})
+  replica.words[0].topic_ids.push(-3, 20)
+  replica.topics[0].parent_topic_id = -3
+  const page = listWords(replica, new URLSearchParams('topic_id=-1&topic_ids=-3&topic_ids=-1'))
+  expect(page.total).toBe(2)
+  expect(page.words.find(word => word.id === -2)?.topic_ids).toEqual([-1, -3])
+  expect(listWords(replica, new URLSearchParams('topic_id=-1&favorites_only=true')).total).toBe(1)
+  expect(sidebarStats(replica)).toEqual({
+    total_words: 2, topic_counts: {'-1': 2, '-3': 2, '-4': 0}, topic_progress: {'-1': 50, '-3': 50},
+  })
+})
+
+it.each([{definition: '  '}, {translation_entries: ['\n']}, {example_entries: ['\t']}])(
+  'excludes blank content from complete words %o', blank => {
+    const replica = setup()
+    Object.assign(replica.words[0], {definition: 'Able to wait', example_entries: ['Be patient.']}, blank)
+    replica.words[0].translation_groups = {ru: replica.words[0].translation_entries}
+    expect(listWords(replica, new URLSearchParams('completeness=complete')).total).toBe(0)
+    expect(listWords(replica, new URLSearchParams('completeness=incomplete')).total).toBe(1)
+  })
+
+it('uses the POS filter for grammatical labels without matching them in free text', () => {
+  const replica = setup()
+  expect(listWords(replica, new URLSearchParams('search=adjective')).total).toBe(0)
+  expect(listWords(replica, new URLSearchParams('pos=adjective')).total).toBe(1)
+})
+
+it('rounds half-percentage ties consistently with the server', () => {
+  const replica = setup()
+  for (let id = 1; id < 8; id++) {
+    replica.words.push({...replica.words[0], id, knowledge_level: id === 1 ? 4 : 1})
+  }
+  expect(sidebarStats(replica).topic_progress[-1]).toBe(12)
+})

@@ -1,4 +1,5 @@
 // Binary FSRS-6 with 90% retention. Keep in sync with backend/stats/scheduling.py.
+export const PRACTICE_SIZE = 10
 const DAY = 86_400_000
 type Memory = {difficulty: number; stability: number; lastAt: number; dueAt: number; missed: boolean}
 

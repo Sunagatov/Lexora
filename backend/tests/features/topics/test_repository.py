@@ -1,9 +1,11 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from unittest.mock import MagicMock
 
 from app.features.topics import repository as topic_repository
 from app.features.topics.model import Topic
 from app.features.topics.schemas import TopicUpdate
+
+
 def _make_topic_mock(
     *,
     id: int = 1,
@@ -92,7 +94,7 @@ def test_soft_delete_topic_soft_deletes_word_when_only_other_topics_are_deleted(
         slug="deleted",
         description="",
         is_active=True,
-        deleted_at=datetime.now(timezone.utc),
+        deleted_at=datetime.now(UTC),
     )
     word = make_word(id=5, deleted_at=None, deleted_via_topic_id=None, topics=[active_topic, deleted_topic])
     active_topic.words = [word]
@@ -109,7 +111,7 @@ def test_restore_topic_restores_words_deleted_with_that_topic_including_shared(
 ) -> None:
     db = MagicMock()
     db.scalars.return_value.all.return_value = []
-    topic = _make_topic_mock(id=1, name="Topic", slug="topic", description="", is_active=True, deleted_at=datetime.now(timezone.utc))
+    topic = _make_topic_mock(id=1, name="Topic", slug="topic", description="", is_active=True, deleted_at=datetime.now(UTC))
 
     restore_me = make_word(id=1, deleted_at=object(), deleted_via_topic_id=1)
     restore_me.topics = [topic]
@@ -162,4 +164,4 @@ def test_get_active_subtree_topic_ids_uses_recursive_query_result() -> None:
     statement = db.scalars.call_args.args[0]
     sql = str(statement.compile(compile_kwargs={"literal_binds": True})).lower()
     assert "recursive" in sql
-    assert "union all" in sql
+    assert "union" in sql and "union all" not in sql

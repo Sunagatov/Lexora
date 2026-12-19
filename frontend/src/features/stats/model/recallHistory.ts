@@ -1,4 +1,4 @@
-import {review} from './scheduling'
+import {PRACTICE_SIZE, review} from './scheduling'
 import {appendRecallOutcome, deleteOfflineValue, mutateOfflineValue, mutateRecallHistoryForCatalog, readOfflineValue, readRecallUploadState, readReplica, RECALL_HISTORY_KEY} from '@/features/offline/storage'
 import {networkRequest} from '@/shared/api/http'
 import {ApiError} from '@/shared/api/apiError'
@@ -387,49 +387,65 @@ export function summarizeRecallHistory(history: RecallAttempt[], language: strin
   return {attempts, recalled, delayed, delayedRecalled, scheduled, scheduledRecalled}
 }
 
+function practiceTranslations(word: Word, target: 'en' | 'ru') {
+  const original = word.translation_language ?? 'ru'
+  const entries = word.translation_groups?.[target] ?? (target === original ? word.translation_entries : [])
+  return entries.filter(entry => entry.trim())
+}
+
+async function loadOnlineDeck(language: string, target: 'en' | 'ru', signal: AbortSignal): Promise<RecallCard[]> {
+  await syncRecallAttempts()
+  signal.throwIfAborted()
+  const [words, history] = await Promise.all([
+    networkRequest<Word[]>(`${ENDPOINT}/due`, {
+      headers: {'X-Lexora-Language': language, 'X-Lexora-Translation-Language': target},
+      signal: withDeadline(12_000, signal),
+    }),
+    loadRecallHistory(language, target, signal),
+  ])
+  signal.throwIfAborted()
+  // Recompute only cards whose local answers have not reached the server yet.
+  const pending = new Set(history.filter(row => !row.uploaded && !row.syncError &&
+    row.language === language && row.translationLanguage === target).map(row => row.wordId))
+  const now = Date.now()
+  const affected = pending.size ? history.filter(row => pending.has(row.wordId)) : []
+  const {words: dates} = schedule(affected, language, target, now)
+  return words.filter(word => (dates.get(word.id)?.dueAt ?? 0) <= now)
+    .map(word => ({...word, translation_language: target, translation_entries: practiceTranslations(word, target)}))
+    .filter(word => word.translation_entries.length > 0)
+}
+
 export async function loadDueRecallWords(language: string, translationLanguage: 'en' | 'ru', signal: AbortSignal): Promise<RecallCard[]> {
   // With a saved library, use the same view of pending vocabulary and answers
   // whether or not the server can accept the waiting writes right now.
   const online = navigator.onLine
   const saved = await readReplica().catch(() => undefined)
-  if (online) {
-    if (saved) {
-      void syncRecallAttempts()
-      await loadRecallHistory(language, translationLanguage, signal)
-    }
-    else {
-      await syncRecallAttempts()
-      const [words] = await Promise.all([
-        networkRequest<Word[]>(`${ENDPOINT}/due`, {
-          headers: {'X-Lexora-Language': language, 'X-Lexora-Translation-Language': translationLanguage},
-          signal: withDeadline(12_000, signal),
-        }),
-        loadRecallHistory(language, translationLanguage, signal),
-      ])
-      return words.map(word => ({...word, translation_language: translationLanguage,
-        translation_entries: word.translation_groups?.[translationLanguage] ??
-          (translationLanguage === 'ru' ? word.translation_entries : [])}))
-    }
-  }
   signal.throwIfAborted()
+  if (online && !saved) return loadOnlineDeck(language, translationLanguage, signal)
+  if (online) {
+    void syncRecallAttempts()
+    await loadRecallHistory(language, translationLanguage, signal)
+  }
   const [replica, history] = await Promise.all([online ? readReplica() : Promise.resolve(saved), readRecallHistory()])
+  signal.throwIfAborted()
+  if (!replica) throw new Error('No saved library is available for offline practice.')
   const now = Date.now()
-  const catalogEpoch = replica?.catalogEpoch ?? replica?.cursor?.epoch
+  const catalogEpoch = replica.catalogEpoch ?? replica.cursor?.epoch
   const currentHistory = history.filter(attempt => matchesCatalog(attempt, catalogEpoch))
   const {words: dates} = schedule(currentHistory, language, translationLanguage, now)
-  const candidates = (replica?.words ?? []).filter(word => (word.language ?? 'en') === language &&
+  const candidates = replica.words.filter(word => (word.language ?? 'en') === language &&
     !word.deleted_at && word.is_active && word.knowledge_level !== 5).map(word => ({
     word, dueAt: dates.get(word.id)?.dueAt, missed: dates.get(word.id)?.missed ?? false,
-    translation: word.translation_groups?.[translationLanguage] ?? (translationLanguage === 'ru' ? word.translation_entries : []),
+    translation: practiceTranslations(word, translationLanguage),
   })).filter(({word, dueAt, translation}) => translation.length > 0 &&
     (dueAt !== undefined ? dueAt <= now : word.knowledge_level === null || word.knowledge_level === 1))
   candidates.sort((a, b) => Number(b.missed) - Number(a.missed) || (a.dueAt ?? Infinity) - (b.dueAt ?? Infinity) ||
     (a.dueAt === undefined ? a.word.term.localeCompare(b.word.term) : 0) || a.word.id - b.word.id)
-  const cursor = replica?.cursor
+  const cursor = replica.cursor
   const point = cursor?.version === 2 ? cursor.read_through ?? cursor : undefined
   const recallCheckpoint = point && cursor && cursor.epoch === catalogEpoch
     ? {epoch: cursor.epoch, revision: point.revision, checkpoint: point.checkpoint} : undefined
-  return candidates.slice(0, 10).map(({word, translation}) =>
+  return candidates.slice(0, PRACTICE_SIZE).map(({word, translation}) =>
     ({...word, translation_language: translationLanguage, translation_entries: translation,
       ...(catalogEpoch && {recallCatalogEpoch: catalogEpoch}), ...(recallCheckpoint && {recallCheckpoint})}))
 }

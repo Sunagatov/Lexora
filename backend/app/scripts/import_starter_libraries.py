@@ -23,6 +23,9 @@ def main(argv: list[str] | None = None) -> int:
     committed = False
     try:
         # --help and argument checks never initialize application/database state.
+        from sqlalchemy import text
+        from sqlalchemy.orm import Session
+
         from app.features.languages.starter import (
             StarterImportError,
             apply_starter_libraries,
@@ -30,8 +33,6 @@ def main(argv: list[str] | None = None) -> int:
             read_starter_packages,
         )
         from app.shared.db import engine
-        from sqlalchemy import text
-        from sqlalchemy.orm import Session
 
         if engine.dialect.name != "postgresql":
             raise StarterImportError("Refusing an implicit SQLite fallback; PostgreSQL is required")

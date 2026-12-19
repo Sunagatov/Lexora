@@ -34,6 +34,9 @@ def get_db(request: Request = None) -> Generator[Session, None, None]:
         db.close()
 
 
+Database = Annotated[Session, Depends(get_db)]
+
+
 def get_auth_db() -> Generator[Session, None, None]:
     # Auth does not configure a learning language or touch vocabulary tables.
     from app.shared import db

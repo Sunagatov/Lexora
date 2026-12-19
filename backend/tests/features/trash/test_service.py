@@ -9,8 +9,8 @@ def _make_word(word_id: int, deleted_at, topics: list) -> SimpleNamespace:
     return SimpleNamespace(id=word_id, deleted_at=deleted_at, topics=topics)
 
 
-def _make_topic(id: int, deleted_at=object()) -> SimpleNamespace:
-    return SimpleNamespace(id=id, deleted_at=deleted_at, words=[])
+def _make_topic(id: int) -> SimpleNamespace:
+    return SimpleNamespace(id=id, deleted_at=object(), words=[])
 
 
 def test_purge_trash_hard_deletes_topics_and_soft_deleted_words(monkeypatch) -> None:

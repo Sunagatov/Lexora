@@ -7,11 +7,9 @@ from openpyxl import load_workbook
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.shared.db import SessionLocal
-from app.features.topics.model import Topic
-from app.features.words.model import Word
 from app.features.stats.model import WordProgressEvent  # noqa: F401 — registers the ORM class so Word.progress_events resolves
-from app.features.words.model import word_topics
+from app.features.topics.model import Topic
+from app.features.words.model import Word, word_topics
 from app.scripts.xlsx_mapping import (
     IGNORED_SHEETS,
     SheetConfig,
@@ -24,6 +22,7 @@ from app.scripts.xlsx_mapping import (
     row_to_dict,
     slugify,
 )
+from app.shared.db import SessionLocal
 
 
 def get_or_create_topic(db: Session, sheet_name: str) -> tuple[Topic, bool]:

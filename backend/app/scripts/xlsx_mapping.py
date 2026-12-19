@@ -5,7 +5,6 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Any
 
-
 from app.features.words.constants import normalize_knowledge_level
 
 IGNORED_SHEETS = {"Lists", "Start Here"}

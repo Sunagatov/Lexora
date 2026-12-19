@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
+import { QueryClient, QueryClientProvider, skipToken, useQuery } from '@tanstack/react-query'
 import { afterEach, expect, it, vi } from 'vitest'
 import { FavoriteButton } from '@/features/words/components/FavoriteButton'
 import { updateWord } from '@/features/words/api/wordsApi'
@@ -84,7 +84,7 @@ it('keeps the new heart state visible as the list receives a successful save', a
   vi.mocked(updateWord).mockImplementationOnce(() => new Promise(resolve => { complete = resolve }))
 
   function CachedHeart() {
-    const {data} = useQuery<{words: Word[]}>({queryKey: key, enabled: false})
+    const {data} = useQuery<{words: Word[]}>({queryKey: key, queryFn: skipToken})
     return <FavoriteButton word={data!.words[0]} />
   }
   render(<QueryClientProvider client={client}><CachedHeart /></QueryClientProvider>)
