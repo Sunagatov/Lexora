@@ -129,15 +129,6 @@ neighbouring page at a boundary; topics and Daily Word Mix keep their loaded
 filtered sequence. A failed neighbouring-page request can be retried without
 hiding the current word. Direct word links retain topic navigation.
 
-## Browser diagnostics
-
-Set `VITE_FARO_URL` at build time to enable optional, self-hosted Faro telemetry.
-The SDK loads separately after startup and collects error types/script locations,
-Core Web Vitals and numeric outcomes for failed or slow requests. It does not
-collect error message text, request URLs, headers, bodies, form values, user IDs
-or session IDs. Each page has a 60-signal/minute limit; telemetry failures do
-not change application requests. Leave the URL unset to keep telemetry disabled in local builds.
-
 ## Compact dictionary cards
 
 WordCardList uses the shared compact dictionary renderer by default. Home All
