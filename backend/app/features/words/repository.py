@@ -2,12 +2,11 @@ from datetime import UTC, datetime
 
 from fastapi import HTTPException
 from sqlalchemy import bindparam, func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.features.languages.catalog import learning_language, translation_language
 from app.features.topics.exceptions import MissingTopicsError
 from app.features.topics.model import Topic
-from app.features.topics.rules import assert_topics_exist
 from app.features.words.constants import (
     PROGRESS_SOURCE_MANUAL,
     PROGRESS_SOURCE_SMART_REVIEW,
@@ -314,23 +313,25 @@ def bulk_update_words(
     remove_topic_ids: list[int] | None = None,
 ) -> int:
     lock_word_identities(db)
-    if add_topic_ids or remove_topic_ids:
-        assert_topics_exist(db, [*(add_topic_ids or []), *(remove_topic_ids or [])])
-    words = list(db.scalars(
-        select(Word).where(Word.id.in_(word_ids), Word.language == learning_language(db))
-        .where(Word.deleted_at.is_(None)).execution_options(populate_existing=True)
-    ).all())
+    add_ids = set(add_topic_ids or ())
+    remove_ids = set(remove_topic_ids or ())
+    stmt = select(Word).where(
+        Word.id.in_(word_ids), Word.language == learning_language(db), Word.deleted_at.is_(None)
+    )
+    additions = []
+    if add_ids or remove_ids:
+        topics = _load_topics(db, sorted(add_ids | remove_ids))
+        add_ids -= remove_ids
+        additions = [topic for topic in topics if topic.id in add_ids]
+        stmt = stmt.options(selectinload(Word.topics))
+    words = db.scalars(stmt.execution_options(populate_existing=True)).all()
     if not words:
         return 0
 
-    add_topics = list(db.scalars(select(Topic).where(Topic.id.in_(add_topic_ids))).all()) if add_topic_ids else []
-    remove_set = set(remove_topic_ids) if remove_topic_ids else set()
-
-    # Validate the whole batch before applying any rating or topic changes.
-    if add_topic_ids or remove_topic_ids:
+    # Check the whole batch before changing ratings or links.
+    if remove_ids and not add_ids:
         for word in words:
-            target_ids = {t.id for t in word.topics if t.deleted_at is None} | {t.id for t in add_topics}
-            if not target_ids - remove_set:
+            if not any(t.deleted_at is None and t.id not in remove_ids for t in word.topics):
                 raise WordRequiresTopicError(word.id)
 
     for word in words:
@@ -338,14 +339,13 @@ def bulk_update_words(
             if word.knowledge_level != knowledge_level:
                 record_level_change(db, word.id, word.knowledge_level, knowledge_level, PROGRESS_SOURCE_MANUAL)
             word.knowledge_level = knowledge_level
-        if add_topics:
-            existing_ids = {t.id for t in word.topics}
-            for t in add_topics:
-                if t.id not in existing_ids:
-                    word.topics.append(t)
-        if remove_set:
-            word.topics = [t for t in word.topics if t.id not in remove_set]
-        db.add(word)
+        if additions or remove_ids:
+            existing = {topic.id for topic in word.topics}
+            if add_ids - existing or remove_ids & existing:
+                word.topics = [topic for topic in word.topics if topic.id not in remove_ids]
+                word.topics.extend(topic for topic in additions if topic.id not in existing)
+                # Association-table writes alone do not trigger Word.updated_at.
+                word.updated_at = datetime.now(UTC)
 
     db.commit()
     return len(words)

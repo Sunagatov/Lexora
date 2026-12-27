@@ -1,6 +1,8 @@
 """Changes from another request must survive a previously loaded ORM object."""
+from datetime import UTC, datetime
+
 import pytest
-from sqlalchemy import select
+from sqlalchemy import event, select
 from sqlalchemy.orm import Session
 
 from app.features.topics.model import Topic
@@ -48,3 +50,28 @@ def test_rating_history_starts_from_the_last_committed_level(concurrency_engine,
     with Session(engine) as db:
         events = list(db.scalars(select(WordProgressEvent).order_by(WordProgressEvent.id)))
         assert [(event.old_level, event.new_level) for event in events] == [(1, 4), (4, 5)]
+
+
+def test_bulk_topic_edit_invalidates_exports_only_when_links_change(concurrency_engine):
+    with Session(concurrency_engine) as db:
+        source = Topic(name="Source", slug="source")
+        target = Topic(name="Target", slug="target")
+        old = datetime(2025, 1, 1, tzinfo=UTC)
+        db.add_all([Word(term=f"sample{i}", updated_at=old, topics=[source]) for i in range(12)])
+        db.add(target)
+        db.commit()
+        ids = list(db.scalars(select(Word.id)))
+        target_id = target.id
+        links = []
+
+        @event.listens_for(db.connection(), "before_cursor_execute")
+        def count_links(conn, cursor, sql, parameters, context, executemany):
+            if sql.lstrip().upper().startswith("SELECT") and "word_topics" in sql:
+                links.append(sql)
+
+        assert bulk_update_words(db, ids, add_topic_ids=[target_id]) == len(ids)
+        assert len(links) == 1
+        stamps = dict(db.execute(select(Word.id, Word.updated_at)).all())
+        assert all(stamp.replace(tzinfo=UTC) > old for stamp in stamps.values())
+        bulk_update_words(db, ids, add_topic_ids=[target_id])
+        assert dict(db.execute(select(Word.id, Word.updated_at)).all()) == stamps
