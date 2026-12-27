@@ -19,6 +19,7 @@ from app.features.words.workbook.cells import (
     _split_examples_cell,
     _split_translation_cell,
     _validate_countability,
+    _validate_part_of_speech,
 )
 from app.features.words.workbook.format import (
     LISTS_SHEET_NAME,
@@ -27,7 +28,6 @@ from app.features.words.workbook.format import (
     PRONUNCIATION_COLUMNS,
     InvalidWorkbookError,
 )
-from app.features.words.workbook.import_rules import _validate_part_of_speech
 from app.features.words.workbook.language import LANGUAGE_SHEET
 from app.features.words.workbook.sync_rows import POS_ALIASES
 

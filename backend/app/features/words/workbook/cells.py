@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 
+from app.features.words.constants import PART_OF_SPEECH_VALUES
 from app.features.words.workbook.format import (
     COUNTABILITY_ALIASES,
     COUNTABILITY_VALUES,
@@ -9,6 +10,16 @@ from app.features.words.workbook.format import (
     META_SHEET_NAME,
     InvalidWorkbookError,
 )
+
+
+def _validate_part_of_speech(value: str | None, sheet_name: str, row_idx: int) -> str | None:
+    normalized = value.strip().lower() if value and value.strip() else None
+    if normalized is not None and normalized not in PART_OF_SPEECH_VALUES:
+        allowed = ", ".join(PART_OF_SPEECH_VALUES)
+        raise InvalidWorkbookError(
+            f"{sheet_name}, row {row_idx}: part of speech must be blank or one of: {allowed}"
+        )
+    return normalized
 
 
 def _normalize_header(value: str | None) -> str:

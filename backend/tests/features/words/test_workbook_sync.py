@@ -398,3 +398,56 @@ def test_database_failure_rolls_back_the_complete_batch(database):
         event.remove(connection, "before_cursor_execute", fail_insert)
     assert content_state(database.get(Word, 10)) == before
     assert protected_digest(database) == protected
+
+
+def test_regular_import_preserves_other_language_and_merges_shared_rows(database):
+    word = database.get(Word, 10)
+    word.translation_items.append(WordTranslation(language="en", position=0, value="financial institution"))
+    database.commit()
+    content = workbook_bytes([row()], [("Finance", 2, [row()])])
+    result = import_words_workbook(database, content)
+    database.expire_all()
+    assert result.updated == 1
+    assert sorted(t.id for t in word.topics) == [1, 2]
+    assert content_state(word, "en")["translations"] == ["financial institution"]
+    assert content_state(word)["translations"] == ["банк", "берег"]
+    assert word.knowledge_level == 4
+    assert import_words_workbook(database, content).updated == 0
+
+
+@pytest.mark.parametrize("sheet, topic_id, message", [
+    ("Finance", 2, "Conflicting definition"),
+    ("Unknown", 999, "Unknown or deleted"),
+])
+def test_regular_import_rejects_invalid_second_sheet_atomically(database, sheet, topic_id, message):
+    content = workbook_bytes([row()], [(sheet, topic_id, [row(Definition="Conflict")])])
+    with pytest.raises(InvalidWorkbookError, match=message):
+        import_words_workbook(database, content)
+    database.expire_all()
+    assert database.get(Word, 10).definition == "Old definition"
+
+
+def test_regular_import_commits_new_rows_and_keeps_identity_on_repeat(database):
+    rows = [row(**{"Word ID": None, "Word": term}) for term in ("ticket", "train")]
+    content = workbook_bytes(rows)
+    assert import_words_workbook(database, content).created == 2
+    database.expire_all()
+    assert import_words_workbook(database, content).skipped == 2
+    assert database.query(Word).count() == 3
+
+
+def test_sync_rechecks_cached_word_against_current_database_content(database):
+    cached = database.get(Word, 10)
+    plan = build_sync_plan(database, read_sync_workbook(workbook_bytes([row()])))
+    database.execute(Word.__table__.update().where(Word.id == cached.id).values(definition="Newer definition"))
+    with pytest.raises(InvalidWorkbookError, match="changed after planning"):
+        apply_sync_plan(database, plan)
+
+
+def test_sync_rejects_a_destination_that_was_trashed_after_planning(database):
+    plan = build_sync_plan(database, read_sync_workbook(workbook_bytes([row()], [("Finance", 2, [row()])])))
+    database.get(Topic, 2).deleted_at = datetime.now(UTC)
+    database.flush()
+    with pytest.raises(InvalidWorkbookError, match="topic"):
+        apply_sync_plan(database, plan)
+    assert database.get(Word, 10).definition == "Old definition"

@@ -11,6 +11,11 @@ Production execution and recovery belong in Vault, with explicit user approval.
 
 ## Contract
 
+Apply rechecks the stored values under the word writer lock, including
+previously loaded relationships. An unavailable destination topic or a
+concurrent edit to a planned field stops the batch before any writes.
+Child-only changes update the word timestamp used by AI export checks.
+
 - Match positive Word IDs and exported topic IDs in `__lexora_meta`. Unknown or
   deleted references are errors. No words or topics are created or deleted.
 - Reconcile all occurrences before touching the database. Different non-empty

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
 
@@ -14,6 +15,7 @@ from sqlalchemy.orm import Session
 from app.features.smart_review import model as _review_model  # noqa: F401
 from app.features.stats import model as _stats_model  # noqa: F401
 from app.features.topics.model import Topic
+from app.features.words.domain import lock_word_identities
 from app.features.words.model import PartsOfSpeech, Word, WordExample, WordTranslation
 from app.features.words.repository_queries import with_word_details
 from app.features.words.workbook.format import InvalidWorkbookError
@@ -102,11 +104,15 @@ def _seal_plan(plan: dict) -> dict:
 def build_sync_plan(
     db: Session, source: SyncSource, *, lock: bool = False, include_related_topics: bool = False
 ) -> dict:
-    topics = {topic.id: topic for topic in db.scalars(select(Topic).where(Topic.language == "en")).all()}
+    if lock:
+        lock_word_identities(db)
+    topics = {topic.id: topic for topic in db.scalars(
+        select(Topic).where(Topic.language == "en").execution_options(populate_existing=lock)
+    )}
     positions = {pos.name for pos in db.scalars(select(PartsOfSpeech)).all()}
     statement = with_word_details(select(Word).where(Word.language == "en").order_by(Word.id))
     if lock:
-        statement = statement.with_for_update(of=Word)
+        statement = statement.with_for_update(of=Word).execution_options(populate_existing=True)
     words = {word.id: word for word in db.scalars(statement).all()}
     plan = {
         "format": "lexora-content-sync-v1",
@@ -275,15 +281,19 @@ def write_recovery_snapshot(path: Path, plan: dict) -> str:
 def apply_sync_plan(db: Session, plan: dict, *, skip_conflicts: bool = False) -> dict:
     if plan["errors"] or (plan["conflicts"] and not skip_conflicts):
         raise InvalidWorkbookError("Unresolved validation errors/conflicts; no changes applied")
+    lock_word_identities(db)
     before_digest = protected_digest(db)
     positions = {pos.name: pos for pos in db.scalars(select(PartsOfSpeech)).all()}
-    topics = {topic.id: topic for topic in db.scalars(select(Topic).where(Topic.language == "en")).all()}
+    topics = {topic.id: topic for topic in db.scalars(
+        select(Topic).where(Topic.language == "en").execution_options(populate_existing=True)
+    )}
     ids = [change["word_id"] for change in plan["changes"]]
     words = {
         word.id: word
         for word in db.scalars(
             with_word_details(
-                select(Word).where(Word.id.in_(ids), Word.language == "en").with_for_update(of=Word),
+                select(Word).where(Word.id.in_(ids), Word.language == "en")
+                .with_for_update(of=Word).execution_options(populate_existing=True),
             )
         ).all()
     }
@@ -297,8 +307,17 @@ def apply_sync_plan(db: Session, plan: dict, *, skip_conflicts: bool = False) ->
         for name, delta in change["fields"].items():
             if name not in CONTENT_FIELDS or current[name] != delta["before"]:
                 raise InvalidWorkbookError(f"Word {word.id} changed after planning; rerun dry-run")
+            if name == "topic_ids":
+                target = set(delta["after"])
+                added = target - set(current[name])
+                active = {tid for tid in target if tid in topics and topics[tid].deleted_at is None}
+                if not active or not added <= active:
+                    raise InvalidWorkbookError(f"Word {word.id} has an unavailable topic; rerun dry-run")
+            if name == "part_of_speech" and delta["after"] is not None and delta["after"] not in positions:
+                raise InvalidWorkbookError("Part of speech changed after planning; rerun dry-run")
     for change in plan["changes"]:
         word = words[change["word_id"]]
+        word.updated_at = datetime.now(UTC)
         for name, delta in change["fields"].items():
             value = delta["after"]
             if name == "part_of_speech":
@@ -352,7 +371,8 @@ def build_restore_plan(db: Session, path: Path, *, lock: bool = False) -> dict:
     ids = [change["word_id"] for change in payload["changes"]]
     statement = with_word_details(select(Word).where(Word.id.in_(ids), Word.language == "en"))
     if lock:
-        statement = statement.with_for_update(of=Word)
+        lock_word_identities(db)
+        statement = statement.with_for_update(of=Word).execution_options(populate_existing=True)
     words = {word.id: word for word in db.scalars(statement).all()}
     for original in payload["changes"]:
         word = words.get(original["word_id"])
