@@ -24,7 +24,7 @@ secrets, monitoring, or server-state information lives.
 
 ## AI coding principles
 
-Before writing or reviewing code, read and apply the
+Before implementing, refactoring or reviewing code, read and apply the
 [AI coding principles](docs/ai/coding-principles.md). Prefer the simplest correct
 solution and use judgement when a design guideline adds complexity.
 
