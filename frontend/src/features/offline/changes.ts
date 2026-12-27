@@ -21,12 +21,41 @@ function checkWord(replica: Replica, word: OfflineWord, original?: OfflineWord) 
   // Content/rating edits must still work for existing entries with the same spelling.
   const identityChanged = !original || word.term !== original.term || word.language !== original.language
     || word.part_of_speech !== original.part_of_speech
-    || word.topic_ids.length !== original.topic_ids.length || word.topic_ids.some(id => !original.topic_ids.includes(id))
   if (identityChanged) {
     const duplicate = replica.words.find(w => w.id !== word.id && w.language === word.language && normalized(w.term) === normalized(word.term)
       && ((!original && !word.part_of_speech) || w.part_of_speech === word.part_of_speech))
     if (duplicate) fail(duplicate.deleted_at ? 'This word is in Trash. Restore it instead.' : 'This word already exists in your library. Add it to the topic instead.')
   }
+}
+
+function batchIds(raw: unknown, aliases?: Record<number, number>) {
+  if (!Array.isArray(raw) || raw.some(id => !Number.isSafeInteger(id) || id === 0)) {
+    throw new ApiError(422, 'Invalid selection. Refresh the list and try again.')
+  }
+  return [...new Set<number>(raw.map(id => aliases?.[id] ?? id))]
+}
+
+// The caller persists the working copy only after every selected word passes validation.
+export function changeWordBatch(replica: Replica, body: Record<string, unknown>) {
+  const ids = batchIds(body.word_ids, replica.wordAliases)
+  const add = batchIds(body.add_topic_ids ?? [], replica.topicAliases)
+  const remove = batchIds(body.remove_topic_ids ?? [], replica.topicAliases)
+  const level = body.knowledge_level
+  const topicsChanged = add.length + remove.length > 0
+  if (!ids.length || (level == null && !topicsChanged)) throw new ApiError(422, 'Select words and a change to apply.')
+  if (add.some(id => remove.includes(id))) throw new ApiError(422, 'Cannot both add and remove the same topic.')
+  if (topicsChanged) validateTopics(replica, [...add, ...remove])
+
+  const active = new Set(replica.words.filter(word => !word.deleted_at && inLanguage(word)).map(word => word.id))
+  const data = level == null ? {} : {knowledge_level: level}
+  const topicDelta = topicsChanged ? {add, remove} : undefined
+  let updated = 0
+  for (const id of ids) {
+    if (!active.has(id)) continue
+    changeItem(replica, 'word', 'update', id, data, {topicDelta})
+    updated++
+  }
+  return {updated, topicsChanged}
 }
 
 export function changeItem(replica: Replica, entity: Change['entity'], action: Change['action'], id: number,
@@ -79,7 +108,7 @@ export function changeItem(replica: Replica, entity: Change['entity'], action: C
   if (entity === 'word' && action === 'delete') change.unsentDelete = true
 
   if (entity === 'word') {
-    let word = replica.words.find(w => w.id === id)
+    let word = current as OfflineWord | undefined
     const currentExplanation = word && {definition: word.definition, notes: word.notes}
     const currentTranslations = word?.translation_entries ?? []
     if (action === 'create') {

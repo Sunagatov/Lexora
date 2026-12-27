@@ -660,12 +660,15 @@ it('opens the saved copy during a server outage but still rejects an expired ses
 
 it.each([
   {name: 'refreshes failed settings when a manual sync succeeds after a server outage', path: '/account/offline', editing: false},
-  {name: 'defers the recovery refresh until the user leaves the word editor', path: '/words/-2/edit', editing: true},
+  {name: 'defers the recovery refresh until the user leaves the word editor', path: '/words/2/edit', editing: true},
 ])('$name', async ({path, editing}) => {
   const {request, offline} = await setup()
+  const {remapId} = await import('../changes')
+  remapId(fake.replica!, 'topic', -1, 1)
+  remapId(fake.replica!, 'word', -2, 2)
   const {DEFAULT_PREFERENCES, loadPreferences, preferencesSnapshot} = await import('@/features/preferences/api')
   const {PreferencesEffects} = await import('@/features/preferences/PreferencesEffects')
-  await request('/api/words/-2', {method: 'PUT', body: JSON.stringify({knowledge_level: 4})})
+  await request('/api/words/2', {method: 'PUT', body: JSON.stringify({knowledge_level: 4})})
 
   // A server outage can leave the browser online, so recovery never fires an online event.
   vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
@@ -680,7 +683,7 @@ it.each([
 
   fake.network.mockImplementation(async (path: string) => {
     if (path === '/auth/session') return {csrf_token: 'test-only'}
-    if (path === '/api/offline/changes') return {entity_id: -2}
+    if (path === '/api/offline/changes') return {entity_id: 2}
     if (path === '/api/offline/snapshot?include_revisions=true&include_cursor=true&cursor_version=2') return {version: 1, words: fake.replica!.words, topics: fake.replica!.topics}
     if (path === '/api/preferences') return {...DEFAULT_PREFERENCES, page_size: 100}
     throw new Error(`Unexpected path: ${path}`)
@@ -846,4 +849,40 @@ it('preserves verified Daily Mix progress when resuming an older backup from the
   await offline.resumeOfflineSync()
   expect(fake.replica!.mixes!.en.completed_count).toBe(1)
   expect(fake.replica!.mixReviewedAt).toEqual(backup.mixReviewedAt)
+})
+
+it.each([
+  {add_topic_ids: [-1], remove_topic_ids: [-1]},
+  {knowledge_level: 3, remove_topic_ids: [999]},
+  {add_topic_ids: []},
+])('rejects invalid offline bulk actions without persisting any part of %j', async action => {
+  const {request} = await setup()
+  const before = structuredClone(fake.replica)
+  await expect(request('/api/words/batch', {method: 'PATCH', body: JSON.stringify({word_ids: [-2], ...action})}))
+    .rejects.toMatchObject({status: expect.any(Number)})
+  expect(fake.replica).toEqual(before)
+  expect(fake.write).not.toHaveBeenCalled()
+})
+
+it('queues a bulk edit once when the selection contains both local and synced IDs', async () => {
+  const {request} = await setup()
+  fake.replica!.wordAliases = {[-2]: 22}
+  fake.replica!.words[0].id = 22
+  const result = await request('/api/words/batch', {
+    method: 'PATCH', body: JSON.stringify({word_ids: [-2, 22], knowledge_level: 3}),
+  })
+  expect(result).toEqual({updated: 1})
+  expect(fake.replica!.changes).toHaveLength(1)
+})
+
+it('keeps the local create queued when a receipt returns a temporary ID', async () => {
+  const {request, offline} = await setup()
+  await request('/api/topics', {method: 'POST', body: JSON.stringify({name: 'Directions'})})
+  const queued = structuredClone(fake.replica!.changes)
+  vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
+  fake.network.mockResolvedValueOnce({csrf_token: 'test-only'}).mockResolvedValueOnce({entity_id: -9})
+  await offline.syncOffline(true)
+  expect(offline.offlineStatus().error).toContain('verify the upload receipt')
+  expect(fake.replica!.changes).toEqual(queued)
+  expect(fake.replica!.topicAliases).toBeUndefined()
 })

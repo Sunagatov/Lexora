@@ -2,7 +2,7 @@ import type {LocalRequestInit} from '@/shared/api/localRequestInit'
 import {ApiError} from '@/shared/api/apiError'
 import {networkRequest, setRequestAdapter} from '@/shared/api/http'
 import {initializeMixProgress, readReplica, withOfflineLock, writeMixState, writeReplica, writeSyncState, writeWordState} from './storage'
-import {changeItem, remapId} from './changes'
+import {changeItem, changeWordBatch, remapId} from './changes'
 import {applySnapshotUpdate, collectSnapshotPages, fetchCatalogEpoch, fetchSnapshot, fetchSnapshotUpdate, hasMoreSnapshotRows, refreshAcceptedEdit, snapshotChangesWordPages} from './snapshotSync'
 import {languagePreferences} from '@/features/languages/api'
 import {activeTopicIds, inLanguage, scopedReplica, listWords, wordSummary, sidebarStats, visibleWord} from './collections'
@@ -164,25 +164,11 @@ async function localRequest(replica: Replica, url: URL, method: string, init: Re
     }
   }
   if (route === '/api/words/batch' && method === 'PATCH') {
-    const ids = body.word_ids as number[]
-    let updated = 0
-    for (const rawId of [...new Set(ids)]) {
-      const id = replica.wordAliases?.[rawId] ?? rawId
-      const word = replica.words.find(w => w.id === id && !w.deleted_at && inLanguage(w))
-      if (!word) continue
-      const data: Record<string, unknown> = {}
-      if (body.knowledge_level !== undefined && body.knowledge_level !== null) data.knowledge_level = body.knowledge_level
-      const topicDelta = body.add_topic_ids || body.remove_topic_ids ? {
-        add: (body.add_topic_ids as number[] | undefined ?? []).map(id => replica.topicAliases?.[id] ?? id),
-        remove: (body.remove_topic_ids as number[] | undefined ?? []).map(id => replica.topicAliases?.[id] ?? id),
-      } : undefined
-      if (!Object.keys(data).length && !topicDelta) continue
-      changeItem(replica, 'word', 'update', id, data, {topicDelta})
-      updated++
+    const {updated, topicsChanged} = changeWordBatch(replica, body)
+    if (updated) {
+      await persist(replica, topicsChanged)
+      if (topicsChanged) refreshQueries(true)
     }
-    const resetLists = !!(body.add_topic_ids || body.remove_topic_ids)
-    await persist(replica, resetLists)
-    if (resetLists) refreshQueries(true)
     return {updated}
   }
   const create = route.match(collectionPath)
@@ -475,7 +461,7 @@ export function syncOffline(forceRefresh = false, retryBlocked = forceRefresh): 
                 continue
               }
               const id = outcome.result?.entity_id
-              if (typeof id !== 'number' || !Number.isSafeInteger(id) || !id || (change.action !== 'create' && id !== change.entity_id)) {
+              if (typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0 || (change.action !== 'create' && id !== change.entity_id)) {
                 throw new Error('Lexora could not verify the upload receipt. Your edits are saved on this device.')
               }
               latest.changes.splice(index, 1)

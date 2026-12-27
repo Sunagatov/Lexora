@@ -57,7 +57,14 @@ async function updateData(write: (store: IDBObjectStore) => void): Promise<void>
   const db = await open()
   return new Promise((resolve, reject) => {
     const tx = db.transaction('data', 'readwrite')
-    write(tx.objectStore('data'))
+    try {
+      write(tx.objectStore('data'))
+    } catch (error) {
+      // A synchronous failure can leave earlier writes queued for auto-commit.
+      tx.abort()
+      reject(error)
+      return
+    }
     // Success only after the transaction is durable, not on request.onsuccess.
     tx.oncomplete = () => resolve()
     tx.onerror = () => reject(tx.error)

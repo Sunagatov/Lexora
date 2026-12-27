@@ -627,3 +627,24 @@ def test_followup_example_edit_uses_same_canonical_prior_entries(db):
     before = {**word_data(word), "example_entries": first}
     sync_change(change(db, before=before, data={"example_entries": ["Sie ist breit."]}), db)
     assert word_data(word)["example_entries"] == ["Sie ist breit."]
+
+
+@pytest.mark.parametrize("malformed", [{"topic_ids": None}, {"topic_ids": [1, "bad"]}])
+def test_malformed_snapshot_cannot_crash_an_offline_update(db, malformed):
+    edit = change(db)
+    edit.before.update(malformed)
+    with pytest.raises(HTTPException) as error:
+        sync_change(edit, db)
+    assert error.value.status_code == 422
+    assert db.scalar(select(Word.knowledge_level)) == 1
+    assert db.get(OfflineReceipt, str(edit.id)) is None
+
+
+def test_topic_delete_requires_valid_affected_word_identities(db):
+    topic = snapshot(db)["topics"][0]
+    edit = change(db, entity="topic", action="delete", entity_id=topic["id"],
+                  data={}, before=topic, affected_words=[{}])
+    with pytest.raises(HTTPException) as error:
+        sync_change(edit, db)
+    assert error.value.status_code == 422
+    assert db.get(Topic, topic["id"]).deleted_at is None

@@ -209,3 +209,12 @@ it('rounds half-percentage ties consistently with the server', () => {
   }
   expect(sidebarStats(replica).topic_progress[-1]).toBe(12)
 })
+
+it('allows a topic-only move of an existing homograph without creating a new identity', () => {
+  const replica = setup()
+  replica.words.push({...replica.words[0], id: 42})
+  changeItem(replica, 'topic', 'create', -1, {name: 'Work'})
+  changeItem(replica, 'word', 'update', -2, {topic_ids: [-3]})
+  expect(replica.words[0].topic_ids).toEqual([-3])
+  expect(replica.words[1].topic_ids).toEqual([-1])
+})

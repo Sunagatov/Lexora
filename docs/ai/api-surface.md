@@ -119,7 +119,9 @@ Protected router groups:
 - `POST /api/offline/changes` applies one word/topic create, update, soft-delete
   or restore. Requires a UUID operation ID, entity type, action, entity ID,
   data and previous values. Creates use a temporary negative ID; the response
-  supplies the real server ID for dependent edits.
+  supplies a positive server ID for dependent edits. Malformed prior topic
+  lists and missing affected-word IDs return 422. The device keeps an edit
+  queued if the server returns an invalid receipt.
 - `POST /api/offline/changes/batch` accepts up to 24 updates to distinct existing
   words in one learning language. Each operation commits with its own receipt
   and returns its own status, so a rejected edit leaves independent edits eligible
@@ -332,7 +334,11 @@ topic creation before enabling Save or accepting keyboard submission.
   ratings do not add events. Topic IDs must exist outside Trash, and each affected
   word must retain an active topic. Empty actions, invalid IDs and conflicting
   add/remove requests return `422`. Missing or trashed topics and attempts to
-  remove the last active topic return `400` before any batch changes are saved. The bulk screen preserves selection during rating-only
+  remove the last active topic return `400` before any batch changes are saved.
+  Membership changes advance the word timestamp so older AI exports become
+  stale. Offline bulk edits resolve local IDs before deduplicating the
+  selection and checking for conflicting topic operations.
+  The bulk screen preserves selection during rating-only
   updates and prevents overlapping individual/bulk saves for the same word.
 - `GET /api/words/export/xlsx` — topic workbook; `layout=flat` exports one row per Word ID.
 - `GET /api/words/import/xlsx/template` — blank flat workbook with current topics.
