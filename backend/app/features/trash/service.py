@@ -25,6 +25,7 @@ from app.features.words.api import (
     hard_delete_words_by_ids,
     lock_word_identities,
     restore_word,
+    visible_topic_ids,
 )
 from app.features.words.model import Word
 from app.shared.config import settings
@@ -60,8 +61,7 @@ def restore_word_from_trash(db: Session, word_id: int) -> Word:
     if word is None or word.deleted_at is None:
         raise DeletedWordNotFoundError
 
-    active_topics = [topic for topic in word.topics if topic.deleted_at is None]
-    if not active_topics:
+    if not visible_topic_ids(word):
         raise RestoreWordTopicDeletedError
 
     assert_word_restore_allowed(db, word)

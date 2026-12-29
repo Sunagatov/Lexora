@@ -18,6 +18,7 @@ from app.features.words.domain import (
     existing_normalized_terms,
     lock_word_identities,
 )
+from app.features.words.enrichment import visible_topic_ids
 from app.features.words.exceptions import WordRequiresTopicError
 from app.features.words.model import (
     PartsOfSpeech,
@@ -166,7 +167,10 @@ def hard_delete_words_by_ids(db: Session, word_ids: list[int]) -> int:
     if not word_ids:
         return 0
     result = db.execute(
-        Word.__table__.delete().where(Word.id.in_(bindparam("orphan_word_ids", expanding=True))),
+        Word.__table__.delete().where(
+            Word.language == learning_language(db),
+            Word.id.in_(bindparam("orphan_word_ids", expanding=True)),
+        ),
         {"orphan_word_ids": sorted(word_ids)},
     )
     return result.rowcount or 0
@@ -333,7 +337,7 @@ def bulk_update_words(
     # Check the whole batch before changing ratings or links.
     if remove_ids and not add_ids:
         for word in words:
-            if not any(t.deleted_at is None and t.id not in remove_ids for t in word.topics):
+            if not set(visible_topic_ids(word)) - remove_ids:
                 raise WordRequiresTopicError(word.id)
 
     for word in words:

@@ -56,13 +56,18 @@ __all__ = [
 ]
 
 
-def _lock_topic_mutation(db: Session, topic: Topic | None = None, *, with_words: bool = False) -> None:
+def _lock_topic_mutation(
+    db: Session, topic: Topic | None = None, *, with_words: bool = False, restoring: bool = False
+) -> None:
     # Topic lifecycle operations affect word relationships too. Match offline
     # sync/import order and refresh only after both locks have been acquired.
     lock_word_identities(db)
     lock_language_transaction(db, 71002, learning_language(db))
-    if topic is not None and refresh_topic_for_write(db, topic, with_words=with_words) is None:
-        raise HTTPException(404, "Topic no longer exists")
+    if topic is None:
+        return
+    current = refresh_topic_for_write(db, topic, with_words=with_words)
+    if current is None or (current.deleted_at is not None) != restoring:
+        raise HTTPException(404, "Deleted topic not found" if restoring else "Topic not found")
 
 
 def _build_topic_create_payload(
@@ -169,7 +174,7 @@ def update_topic(db: Session, topic: Topic, payload: TopicUpdate, *, commit: boo
 
 
 def restore_topic(db: Session, topic: Topic, restore_words: bool = False, *, commit: bool = True) -> Topic:
-    _lock_topic_mutation(db, topic, with_words=restore_words)
+    _lock_topic_mutation(db, topic, with_words=restore_words, restoring=True)
     _assert_topic_parent_can_be_restored(db, topic)
     assert_active_topic_name_available(db, topic.name, exclude_topic_id=topic.id)
     if restore_words:
@@ -184,7 +189,7 @@ def _assert_topic_parent_can_be_restored(db: Session, topic: Topic) -> None:
         return
     parent = (db.get(Topic, topic.parent_topic_id, populate_existing=True)
               if isinstance(db, Session) else db.get(Topic, topic.parent_topic_id))
-    if parent is None or parent.deleted_at is not None:
+    if parent is None or parent.deleted_at is not None or parent.language != topic.language:
         raise InvalidTopicParentError(
             "Cannot restore subtopic while its parent topic is deleted. Restore the parent first."
         )

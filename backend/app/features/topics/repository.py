@@ -15,11 +15,20 @@ def get_all_topics(db: Session) -> list[Topic]:
     return list(db.scalars(select(Topic).where(Topic.deleted_at.is_(None), Topic.language == learning_language(db)).order_by(Topic.name.asc())).all())
 
 
+def _topic_word_links(db: Session):
+    # A stale cross-library link must never make another library's words
+    # candidates for a topic delete, restore or purge.
+    language = learning_language(db)
+    return selectinload(Topic.words.and_(Word.language == language)).selectinload(
+        Word.topics.and_(Topic.language == language)
+    )
+
+
 def get_all_topics_with_words(db: Session) -> list[Topic]:
     stmt = (
         select(Topic)
         .where(Topic.deleted_at.is_(None), Topic.language == learning_language(db))
-        .options(selectinload(Topic.words).selectinload(Word.topics))
+        .options(_topic_word_links(db))
         .order_by(Topic.name.asc())
     )
     return list(db.scalars(stmt).all())
@@ -39,7 +48,7 @@ def get_topic_by_id_with_words(db: Session, topic_id: int) -> Topic | None:
         .where(Topic.id == topic_id)
         .where(Topic.language == learning_language(db))
         .where(Topic.deleted_at.is_(None))
-        .options(selectinload(Topic.words).selectinload(Word.topics))
+        .options(_topic_word_links(db))
     )
     return db.scalar(stmt)
 
@@ -49,7 +58,7 @@ def refresh_topic_for_write(db: Session, topic: Topic, *, with_words: bool = Fal
         return topic
     stmt = select(Topic).where(Topic.id == topic.id, Topic.language == learning_language(db))
     if with_words:
-        stmt = stmt.options(selectinload(Topic.words).selectinload(Word.topics))
+        stmt = stmt.options(_topic_word_links(db))
     return db.scalar(stmt.execution_options(populate_existing=True))
 
 
@@ -166,7 +175,7 @@ def list_deleted_topics_for_purge(db, *, deleted_before: datetime | None = None)
         select(Topic)
         .where(Topic.deleted_at.isnot(None))
         .where(Topic.language == learning_language(db))
-        .options(selectinload(Topic.words).selectinload(Word.topics))
+        .options(_topic_word_links(db))
         .execution_options(populate_existing=True)
     )
     if deleted_before is not None:

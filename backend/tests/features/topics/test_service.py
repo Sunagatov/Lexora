@@ -109,7 +109,7 @@ def test_create_topic_rejects_duplicate_active_name(monkeypatch) -> None:
 
 def test_update_topic_normalizes_new_slug_and_checks_availability(monkeypatch) -> None:
     db = MagicMock()
-    topic = MagicMock(spec=Topic, id=5, slug="old-slug")
+    topic = Topic(id=5, slug="old-slug")
     payload = TopicUpdate(slug="New Slug")
 
     monkeypatch.setattr(topic_rules, "slugify", lambda value, max_len: "new-slug")
@@ -134,7 +134,7 @@ def test_update_topic_normalizes_new_slug_and_checks_availability(monkeypatch) -
 
 def test_update_topic_skips_slug_check_when_slug_is_unchanged(monkeypatch) -> None:
     db = MagicMock()
-    topic = MagicMock(spec=Topic, id=5, slug="same-slug")
+    topic = Topic(id=5, slug="same-slug")
     payload = TopicUpdate(slug="same-slug", description="Updated description")
 
     slug_check = MagicMock()
@@ -152,7 +152,7 @@ def test_update_topic_skips_slug_check_when_slug_is_unchanged(monkeypatch) -> No
 def test_update_topic_renaming_without_explicit_slug_updates_slug(monkeypatch) -> None:
     db = MagicMock()
     db.scalar.return_value = None
-    topic = MagicMock(spec=Topic, id=5, name="Old Name", slug="old-name")
+    topic = Topic(id=5, name="Old Name", slug="old-name")
     payload = TopicUpdate(name="New Name")
 
     monkeypatch.setattr(topic_rules, "slugify", lambda value, max_len: "new-name")
@@ -177,7 +177,7 @@ def test_update_topic_renaming_without_explicit_slug_updates_slug(monkeypatch) -
 
 def test_update_topic_raises_when_slug_produces_empty_string(monkeypatch) -> None:
     db = MagicMock()
-    topic = MagicMock(spec=Topic, id=5, slug="old-slug")
+    topic = Topic(id=5, slug="old-slug")
     payload = TopicUpdate(slug="!!!")
 
     monkeypatch.setattr(topic_rules, "slugify", lambda value, max_len: "")
@@ -190,7 +190,7 @@ def test_update_topic_raises_when_slug_produces_empty_string(monkeypatch) -> Non
 
 def test_update_topic_rejects_duplicate_active_name(monkeypatch) -> None:
     db = MagicMock()
-    topic = MagicMock(spec=Topic, id=5, name="Banking", slug="banking")
+    topic = Topic(id=5, name="Banking", slug="banking")
     payload = TopicUpdate(name="Travel")
 
     monkeypatch.setattr(topic_service, "assert_slug_available", MagicMock())

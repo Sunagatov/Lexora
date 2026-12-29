@@ -648,3 +648,30 @@ def test_topic_delete_requires_valid_affected_word_identities(db):
         sync_change(edit, db)
     assert error.value.status_code == 422
     assert db.get(Topic, topic["id"]).deleted_at is None
+
+
+@pytest.mark.parametrize("action", ["delete", "update", "restore"])
+def test_distinct_offline_operation_cannot_repeat_a_completed_transition(db, action):
+    if action != "restore":
+        apply_change(db, change(db, action="delete", data={}))
+    request = change(db, action=action, data={"notes": "stale edit"} if action == "update" else {})
+    with pytest.raises(HTTPException) as error:
+        apply_change(db, request)
+    assert error.value.status_code == (409 if action == "restore" else 404)
+    assert db.get(OfflineReceipt, str(request.id)) is None
+
+
+def test_offline_lifecycle_checks_only_words_linked_in_the_same_language(db):
+    topic = db.get(Topic, 1)
+    foreign = Word(term="paciente", language="es", topics=[topic])
+    db.add(foreign)
+    db.commit()
+    assert word_data(foreign)["topic_ids"] == []
+    data = snapshot(db)
+    edit = change(db, entity="topic", entity_id=topic.id, action="delete", before=data["topics"][0],
+                  affected_words=data["words"], data={"delete_words": True})
+    result = apply_change(db, edit)
+    assert apply_change(db, edit) == result
+    db.refresh(foreign)
+    assert foreign.deleted_at is None
+    assert db.get(Word, 1).deleted_at is not None

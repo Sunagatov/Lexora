@@ -177,3 +177,73 @@ def test_stale_editor_cannot_move_a_word_to_a_removed_topic(concurrency_engine):
         saved = db.get(Word, word_id)
         assert [topic.id for topic in saved.topics] == [original_id]
         assert saved.notes is None
+
+
+@pytest.mark.parametrize("action", ["update", "delete", "restore"])
+def test_stale_topic_request_cannot_override_a_completed_transition(concurrency_engine, action):
+    topic_id, other_id, word_id = seed(concurrency_engine)
+    with Session(concurrency_engine) as stale, Session(concurrency_engine) as writer:
+        topic = writer.get(Topic, topic_id)
+        if action == "restore":
+            delete_topic(writer, topic)
+        else:
+            update_word(writer, writer.get(Word, word_id), WordUpdate(topic_ids=[topic_id, other_id]))
+        cached = stale.get(Topic, topic_id)
+        if action == "restore":
+            restore_topic(writer, topic, restore_words=False)
+        else:
+            delete_topic(writer, topic, delete_words=False)
+        with pytest.raises(HTTPException) as error:
+            if action == "update":
+                update_topic(stale, cached, TopicUpdate(name="Stale"))
+            elif action == "delete":
+                delete_topic(stale, cached, delete_words=True)
+            else:
+                restore_topic(stale, cached, restore_words=True)
+        assert error.value.status_code == 404
+    with Session(concurrency_engine) as db:
+        assert db.get(Topic, topic_id).name == "Original"
+        assert (db.get(Word, word_id).deleted_at is not None) == (action == "restore")
+
+
+def test_topic_lifecycle_leaves_foreign_library_words_alone(concurrency_engine):
+    topic_id, _, word_id = seed(concurrency_engine)
+    with Session(concurrency_engine) as db:
+        topic = db.get(Topic, topic_id)
+        foreign = Word(term="parque", language="es", topics=[topic])
+        db.add(foreign)
+        db.commit()
+        delete_topic(db, topic, delete_words=True)
+        assert foreign.deleted_at is None
+        foreign.deleted_at = datetime.now(UTC)
+        foreign.deleted_via_topic_id = topic_id
+        db.commit()
+        restore_topic(db, topic, restore_words=True)
+        assert foreign.deleted_at is not None
+        assert db.get(Word, word_id).deleted_at is None
+
+
+def test_purge_keeps_foreign_word_even_when_only_link_is_stale(concurrency_engine):
+    topic_id, _, _ = seed(concurrency_engine)
+    with Session(concurrency_engine) as db:
+        topic = db.get(Topic, topic_id)
+        delete_topic(db, topic)
+        foreign = Word(term="parque", language="es", topics=[topic])
+        db.add(foreign)
+        db.commit()
+        foreign_id = foreign.id
+        purge_trash(db, force=True)
+    with Session(concurrency_engine) as db:
+        assert db.get(Word, foreign_id) is not None
+        assert db.get(Topic, topic_id) is None
+
+
+def test_foreign_topic_cannot_justify_a_word_restore(concurrency_engine):
+    _, _, word_id = seed(concurrency_engine)
+    with Session(concurrency_engine) as db:
+        word = db.get(Word, word_id)
+        word.topics = [Topic(name="Lugares", slug="lugares", language="es")]
+        db.commit()
+        soft_delete_word(db, word)
+        with pytest.raises(RestoreWordTopicDeletedError):
+            restore_word_from_trash(db, word_id)

@@ -5,7 +5,7 @@ from app.features.words.domain import (
     existing_normalized_terms,
     lock_word_identities,
 )
-from app.features.words.enrichment import clean_word_entries
+from app.features.words.enrichment import clean_word_entries, visible_topic_ids
 from app.features.words.multivalue import sync_word_multivalue_fields
 from app.features.words.repository import (
     count_active_words,
@@ -45,5 +45,6 @@ __all__ = [
     "soft_delete_word",
     "sync_word_multivalue_fields",
     "update_word",
+    "visible_topic_ids",
     "with_word_details",
 ]

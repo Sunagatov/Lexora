@@ -282,3 +282,15 @@ def test_curation_topic_count_matches_export_despite_stale_cross_library_link(db
     total, words = load_topic_words(db, [topic.id], page=1, page_size=50)
     assert entry.word_count == total == 1
     assert [word.term for word in words] == ["park"]
+
+
+def test_stale_foreign_topic_does_not_satisfy_bulk_membership(db):
+    from app.features.words.exceptions import WordRequiresTopicError
+    from app.features.words.repository import bulk_update_words
+
+    topic = Topic(name="Places", slug="places")
+    word = Word(term="park", topics=[topic, Topic(name="Lugares", slug="lugares", language="es")])
+    db.add(word)
+    db.commit()
+    with pytest.raises(WordRequiresTopicError):
+        bulk_update_words(db, [word.id], remove_topic_ids=[topic.id])

@@ -13,8 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.features.languages.catalog import learning_language
 from app.features.offline.model import OfflineReceipt
-from app.features.topics.api import create_topic, restore_topic, update_topic
-from app.features.topics.api import delete_topic_checked as delete_topic
+from app.features.topics.api import create_topic, delete_topic, restore_topic, update_topic
 from app.features.topics.constants import TOPIC_SLUG_MAX_LEN
 from app.features.topics.model import Topic
 from app.features.topics.rules import assert_topics_exist
@@ -27,6 +26,7 @@ from app.features.words.api import (
     restore_word,
     soft_delete_word,
     update_word,
+    visible_topic_ids,
     with_word_details,
 )
 from app.features.words.constants import PROGRESS_SOURCE_SMART_REVIEW, PROGRESS_SOURCE_STUDY_LIST
@@ -70,7 +70,7 @@ class OfflineRevisions(BaseModel):
 def word_data(word: Word) -> dict:
     data = WordResponse.from_word(word).model_dump(mode="json")
     # Retain trashed topic relationships in the replica; normal APIs hide them.
-    data["topic_ids"] = sorted(t.id for t in word.topics)
+    data["topic_ids"] = sorted(t.id for t in word.topics if t.language == word.language)
     data["deleted_via_topic_id"] = word.deleted_via_topic_id
     return data
 
@@ -283,7 +283,7 @@ def _apply_word_update(
     if update.language is not None and update.language != item.language:
         raise HTTPException(400, "Words cannot be moved between languages")
     if "topic_ids" in fields and update.topic_ids is not None:
-        existing = {topic.id: topic.deleted_at is None for topic in item.topics}
+        existing = {topic.id: topic.deleted_at is None for topic in item.topics if topic.language == item.language}
         added = [topic_id for topic_id in update.topic_ids if topic_id not in existing]
         if added:
             assert_topics_exist(db, added)
@@ -315,7 +315,7 @@ def _apply_topic_lifecycle(db: Session, item: Topic, change: OfflineChange) -> T
         raise HTTPException(422, "Invalid affected word ID")
     words = db.scalars(
         with_word_details(
-            select(Word).where(Word.topics.any(Topic.id == item.id))
+            select(Word).where(Word.language == item.language, Word.topics.any(Topic.id == item.id))
             .with_for_update().execution_options(populate_existing=True)
         )
     ).all()
@@ -389,6 +389,8 @@ def apply_change(
             )
         if require_identity:
             _verify_original_item(item, change)
+        if change.action == "restore" and item.deleted_at is None:
+            raise HTTPException(409, "This item is already restored")
         update = None
         if change.action == "update":
             update = (WordUpdate if is_word else TopicUpdate).model_validate(change.data)
@@ -408,7 +410,7 @@ def apply_change(
             if change.action == "delete":
                 item = soft_delete_word(db, item, commit=False)
             else:
-                if not any(t.deleted_at is None for t in item.topics):
+                if not visible_topic_ids(item):
                     raise HTTPException(409, "Restore a topic before restoring this word")
                 assert_word_restore_allowed(db, item)
                 item = restore_word(db, item, commit=False)
