@@ -20,7 +20,7 @@ router = APIRouter(prefix="/api/smart-review", tags=["smart-review"])
 
 def _load_queue(db: Session, queue_id: int) -> StudyQueue | None:
     word_loader = selectinload(StudyQueue.items).selectinload(StudyQueueItem.word)
-    return db.scalar(
+    queue = db.scalar(
         select(StudyQueue)
         .where(StudyQueue.id == queue_id)
         .where(StudyQueue.language == learning_language(db))
@@ -35,6 +35,9 @@ def _load_queue(db: Session, queue_id: int) -> StudyQueue | None:
             word_loader.joinedload(Word.verb_form),
         )
     )
+    if queue is not None and any(item.word is None or item.word.language != queue.language for item in queue.items):
+        return None
+    return queue
 
 
 @router.get("", response_model=StudyQueueResponse)

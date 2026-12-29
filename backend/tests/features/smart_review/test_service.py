@@ -48,7 +48,7 @@ def _make_sqlite_session() -> Session:
 
 def test_complete_queue_item_raises_when_item_missing() -> None:
     db = MagicMock()
-    db.get.side_effect = lambda model, object_id: None
+    db.get.side_effect = lambda model, object_id, **kwargs: None
 
     with pytest.raises(smart_review_service.QueueItemNotFoundError):
         smart_review_service.complete_queue_item(db, 999)
@@ -59,7 +59,8 @@ def test_complete_queue_item_raises_when_queue_is_missing_or_inactive() -> None:
 
     db = MagicMock()
 
-    def fake_get(model, object_id):
+    def fake_get(model, object_id, *, populate_existing):
+        assert populate_existing
         if model is smart_review_service.StudyQueueItem:
             return item
         if model is smart_review_service.StudyQueue:
@@ -77,6 +78,7 @@ def test_complete_queue_item_raises_when_queue_is_expired(tz) -> None:
     item = SimpleNamespace(queue_id=5, is_completed=False, completed_at=None)
     past = datetime(2020, 1, 1, tzinfo=tz)
     queue = SimpleNamespace(
+        language="en",
         is_active=True,
         completed_count=0,
         expires_at=past,
@@ -84,7 +86,8 @@ def test_complete_queue_item_raises_when_queue_is_expired(tz) -> None:
 
     db = MagicMock()
 
-    def fake_get(model, object_id):
+    def fake_get(model, object_id, *, populate_existing):
+        assert populate_existing
         if model is smart_review_service.StudyQueueItem:
             return item
         if model is smart_review_service.StudyQueue:
@@ -148,15 +151,17 @@ def test_complete_queue_item_after_sqlite_round_trip() -> None:
 def test_complete_queue_item_does_not_commit_when_already_completed() -> None:
     item = SimpleNamespace(queue_id=5, word_id=10, is_completed=True, completed_at="already")
     queue = SimpleNamespace(
+        language="en",
         is_active=True,
         completed_count=3,
         expires_at=datetime(2099, 1, 1, tzinfo=UTC),
     )
-    word = SimpleNamespace(id=10, deleted_at=None, is_active=True)
+    word = SimpleNamespace(id=10, language="en", deleted_at=None, is_active=True)
 
     db = MagicMock()
 
-    def fake_get(model, object_id):
+    def fake_get(model, object_id, *, populate_existing):
+        assert populate_existing
         if model is smart_review_service.StudyQueueItem:
             return item
         if model is smart_review_service.StudyQueue:
@@ -376,6 +381,7 @@ def test_cooldown_word_ids_uses_completed_items_only(monkeypatch) -> None:
 def test_complete_queue_item_raises_when_linked_word_is_deleted() -> None:
     item = SimpleNamespace(queue_id=5, word_id=10, is_completed=False, completed_at=None)
     queue = SimpleNamespace(
+        language="en",
         is_active=True,
         completed_count=0,
         expires_at=datetime(2099, 1, 1, tzinfo=UTC),
@@ -384,7 +390,8 @@ def test_complete_queue_item_raises_when_linked_word_is_deleted() -> None:
 
     db = MagicMock()
 
-    def fake_get(model, object_id):
+    def fake_get(model, object_id, *, populate_existing):
+        assert populate_existing
         if model is smart_review_service.StudyQueueItem:
             return item
         if model is smart_review_service.StudyQueue:

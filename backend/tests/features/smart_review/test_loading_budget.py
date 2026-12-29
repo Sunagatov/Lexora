@@ -66,3 +66,13 @@ def test_topic_balancing_does_not_load_every_candidates_content(concurrency_engi
         assert all("definition" in inspect(word).unloaded for word in selected)
         assert all("part_of_speech" in inspect(word).unloaded for word in selected)
         assert all(word.topics for word in selected)
+
+
+def test_balancing_materializes_only_selected_words(concurrency_engine):
+    seed(concurrency_engine, size=30)
+    with Session(concurrency_engine) as db:
+        loaded = []
+        event.listen(db, "loaded_as_persistent", lambda _, row: loaded.append(row.id) if isinstance(row, Word) else None)
+        selected = pick_configured_words(db, WordMixPreferences(size=5, levels=[1], cooldown_days=0))
+        assert len(selected) == 5
+        assert sorted(loaded) == sorted(word.id for word in selected)

@@ -158,6 +158,11 @@ Typical path:
 - queue item completion updates queue state
 - frontend renders resulting queue response
 
+Balanced sets shuffle eligible word IDs grouped by the lowest linked topic ID.
+Untagged words share a separate bucket. Selection rotates through nonempty
+buckets, then loads the chosen words and shuffles the set. Reuse and completion
+require active, undeleted words in the queue's learning language.
+
 The List and Swipe views of Daily Word Mix share a queue. Swipe presents one
 word with its translations, selected pronunciation and a saved example. Right
 rates Strong (4), left Parked (5), up Okay (3), and down skips locally without a

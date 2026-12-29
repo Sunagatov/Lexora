@@ -2,7 +2,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from pydantic import ValidationError
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
 from app.features.languages.catalog import configure_language
@@ -143,3 +143,53 @@ def test_empty_set_can_recover_after_settings_are_changed(db):
     assert generate_queue(db).total_count == 0
     save_mix(db, levels=[1])
     assert get_or_create_active_queue(db).total_count == 1
+
+
+def test_generation_uses_one_cooldown_snapshot(db, monkeypatch):
+    from app.features.smart_review import selection
+
+    db.add_all([Word(term=term, knowledge_level=1) for term in ("old", "fresh")])
+    db.flush()
+    old_id = db.scalar(select(Word.id).where(Word.term == "old"))
+    save_mix(db, levels=[1], cooldown_days=2)
+    calls = []
+
+    def cooldown(session, *, cooldown_days):
+        calls.append(cooldown_days)
+        return {old_id}
+
+    monkeypatch.setattr(selection, "cooldown_word_ids", cooldown)
+    queue = generate_queue(db)
+    assert [item.word.term for item in queue.items] == ["fresh"]
+    assert calls == [2]
+
+
+def test_balancing_uses_first_topic_once_and_keeps_untagged_words(db):
+    a = Topic(name="A", slug="a")
+    b = Topic(name="B", slug="b")
+    db.add_all([a, b])
+    db.flush()
+    db.add_all([Word(term=f"both {i}", knowledge_level=1, topics=[b, a]) for i in range(5)])
+    db.add_all([Word(term="second", knowledge_level=1, topics=[b]), Word(term="none", knowledge_level=1)])
+    db.commit()
+    selected = pick_configured_words(db, WordMixPreferences(size=3, levels=[1], cooldown_days=0))
+    assert len({word.id for word in selected}) == 3
+    assert {"none", "second"} <= {word.term for word in selected}
+
+
+def test_mismatched_queue_item_cannot_be_completed_or_reused(db):
+    from app.features.smart_review.exceptions import QueueNotActiveError
+    from app.features.smart_review.router import _load_queue
+    from app.features.smart_review.service import complete_queue_item
+
+    foreign = Word(term="hola", language="es", knowledge_level=1)
+    queue = StudyQueue(language="en", expires_at=datetime.now(UTC) + timedelta(hours=1),
+                       total_count=1, completed_count=0, is_active=True)
+    entry = StudyQueueItem(queue=queue, word=foreign, position=0)
+    db.add(entry)
+    db.commit()
+    assert _load_queue(db, queue.id) is None
+    with pytest.raises(QueueNotActiveError):
+        complete_queue_item(db, entry.id)
+    assert not entry.is_completed
+    assert get_or_create_active_queue(db).id != queue.id

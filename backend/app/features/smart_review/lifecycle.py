@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 from typing import cast
 
 from sqlalchemy import func, select, update
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session
 
 from app.features.languages.catalog import learning_language
 from app.features.smart_review.exceptions import QueueItemNotFoundError, QueueNotActiveError
@@ -13,28 +13,14 @@ from app.features.words.model import Word
 from app.shared.transaction_locks import lock_language_transaction
 
 
-def queue_needs_regeneration(queue: StudyQueue) -> bool:
-    if len(queue.items) != queue.total_count:
-        return True
-    return any(
-        item.word is None
-        or item.word.deleted_at is not None
-        or not item.word.is_active
-        for item in queue.items
-    )
-
-
-def complete_queue_item(db, item_id: int) -> StudyQueue:
-    lock_language_transaction(db, 71001, learning_language(db))
-    if isinstance(db, Session):
-        item = db.get(StudyQueueItem, item_id, populate_existing=True)
-    else:
-        item = db.get(StudyQueueItem, item_id)
+def complete_queue_item(db: Session, item_id: int) -> StudyQueue:
+    language = learning_language(db)
+    lock_language_transaction(db, 71001, language)
+    item = db.get(StudyQueueItem, item_id, populate_existing=True)
     if item is None:
         raise QueueItemNotFoundError
 
-    queue: StudyQueue | None = cast(StudyQueue | None, db.get(StudyQueue, item.queue_id, populate_existing=True)
-                                    if isinstance(db, Session) else db.get(StudyQueue, item.queue_id))
+    queue = db.get(StudyQueue, item.queue_id, populate_existing=True)
     now = datetime.now(UTC)
     if queue is None or not queue.is_active:
         raise QueueNotActiveError
@@ -42,11 +28,11 @@ def complete_queue_item(db, item_id: int) -> StudyQueue:
     # SQLite reads UTC timestamps back without timezone information.
     if expires_at.tzinfo is None:
         expires_at = expires_at.replace(tzinfo=UTC)
-    if expires_at <= now or (getattr(queue, "language", None) or "en") != learning_language(db):
+    if expires_at <= now or queue.language != language:
         raise QueueNotActiveError
 
-    word = db.get(Word, item.word_id, populate_existing=True) if isinstance(db, Session) else db.get(Word, item.word_id)
-    if word is None or word.deleted_at is not None or not word.is_active:
+    word = db.get(Word, item.word_id, populate_existing=True)
+    if word is None or word.deleted_at is not None or not word.is_active or word.language != language:
         raise QueueNotActiveError
 
     if not item.is_completed:
@@ -114,21 +100,6 @@ def persist_queue(db, queue: StudyQueue, selected_words: list, *, log_audit_even
     return queue
 
 
-def load_active_queue(db) -> StudyQueue | None:
-    now = datetime.now(UTC)
-    return cast(
-        StudyQueue | None,
-        db.scalar(
-            select(StudyQueue)
-            .where(StudyQueue.language == learning_language(db))
-            .where(StudyQueue.is_active.is_(True))
-            .where(StudyQueue.expires_at > now)
-            .options(selectinload(StudyQueue.items).selectinload(StudyQueueItem.word))
-            .order_by(StudyQueue.generated_at.desc())
-        ),
-    )
-
-
 def load_active_queue_lightweight(db) -> StudyQueue | None:
     """Load active queue without eager-loading items/words (for regeneration checks)."""
     now = datetime.now(UTC)
@@ -145,7 +116,7 @@ def load_active_queue_lightweight(db) -> StudyQueue | None:
 
 
 def queue_needs_regeneration_sql(db, queue_id: int, total_count: int) -> bool:
-    """Check if any queue item references a deleted/inactive word, or if items were removed."""
+    """Replace incomplete queues or queues containing words outside this library."""
     item_count = db.scalar(
         select(func.count()).select_from(StudyQueueItem).where(StudyQueueItem.queue_id == queue_id)
     )
@@ -158,6 +129,7 @@ def queue_needs_regeneration_sql(db, queue_id: int, total_count: int) -> bool:
         .where(StudyQueueItem.queue_id == queue_id)
         .where(
             (Word.id.is_(None))
+            | (Word.language != learning_language(db))
             | (Word.deleted_at.is_not(None))
             | (Word.is_active.is_(False))
         )

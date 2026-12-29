@@ -35,7 +35,7 @@ def generate_queue(db: Session) -> StudyQueue:
     cooldown_days = preferences.cooldown_days if preferences else settings.smart_review_cooldown_days
     cooldown_ids = selection.cooldown_word_ids(db, cooldown_days=cooldown_days)
     if preferences is not None:
-        selected = selection.pick_configured_words(db, preferences)
+        selected = selection.pick_configured_words(db, preferences, excluded_ids=cooldown_ids)
     else:
         topic_counts = selection.empty_topic_counts()
         selected = []

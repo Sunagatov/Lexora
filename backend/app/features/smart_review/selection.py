@@ -12,11 +12,11 @@ from app.features.preferences.schemas import WordMixPreferences
 from app.features.smart_review.model import StudyQueue, StudyQueueItem
 from app.features.topics.model import Topic
 from app.features.words.constants import PROGRESS_SOURCE_SMART_REVIEW
-from app.features.words.model import Word
+from app.features.words.model import Word, word_topics
 from app.features.words.progress import WordProgressEvent
 
 
-def configured_candidates_stmt(db, preferences: WordMixPreferences):
+def configured_candidates_stmt(db, preferences: WordMixPreferences, excluded: set[int]):
     levels = [*preferences.levels, *([2] if 3 in preferences.levels else [])]
     stmt = select(Word).where(
         Word.language == learning_language(db), Word.is_active.is_(True),
@@ -24,34 +24,54 @@ def configured_candidates_stmt(db, preferences: WordMixPreferences):
     )
     if preferences.cefr_levels:
         stmt = stmt.where(Word.cefr_level.in_(preferences.cefr_levels))
-    excluded = cooldown_word_ids(db, cooldown_days=preferences.cooldown_days)
     if excluded:
         stmt = stmt.where(Word.id.not_in(excluded))
     return stmt
 
 
-def pick_configured_words(db, preferences: WordMixPreferences) -> list[Word]:
-    from sqlalchemy.sql.expression import func as sa_func
-    stmt = configured_candidates_stmt(db, preferences).options(*_candidate_loaders()).order_by(sa_func.random())
-    if not preferences.balance_topics:
-        return list(db.scalars(stmt.limit(preferences.size)).all())
-    # Round-robin topic buckets are a soft balance, so a small library can still fill a set.
+def _balanced_ids(rows, size: int) -> list[int]:
+    # Keep the first-seen order of the shuffled buckets. Small topics can
+    # run out without imposing a hard cap on the remaining topics.
     buckets = defaultdict(deque)
-    for word in db.scalars(stmt).all():
-        buckets[min((topic.id for topic in word.topics), default=0)].append(word)
+    for word_id, topic_id in rows:
+        buckets[topic_id].append(word_id)
     selected = []
-    while buckets and len(selected) < preferences.size:
+    while buckets and len(selected) < size:
         for topic_id in list(buckets):
             selected.append(buckets[topic_id].popleft())
             if not buckets[topic_id]:
                 del buckets[topic_id]
-            if len(selected) == preferences.size:
+            if len(selected) == size:
                 break
     return selected
 
 
+def pick_configured_words(db, preferences: WordMixPreferences, *, excluded_ids: set[int] | None = None) -> list[Word]:
+    if excluded_ids is None:
+        excluded_ids = cooldown_word_ids(db, cooldown_days=preferences.cooldown_days)
+    candidates = configured_candidates_stmt(db, preferences, excluded_ids)
+    if not preferences.balance_topics:
+        stmt = candidates.order_by(func.random()).limit(preferences.size)
+    else:
+        # Group before shuffling so a multi-topic word gets one chance, in
+        # its lowest-ID bucket. The outer join also keeps untagged words.
+        buckets = (
+            candidates.with_only_columns(Word.id, func.min(word_topics.c.topic_id))
+            .outerjoin(word_topics, Word.id == word_topics.c.word_id)
+            .group_by(Word.id)
+            .order_by(func.random())
+        )
+        selected = _balanced_ids(db.execute(buckets), preferences.size)
+        if not selected:
+            return []
+        stmt = candidates.where(Word.id.in_(selected))
+    return list(db.scalars(stmt.options(*_candidate_loaders())))
+
+
 def has_configured_candidates(db, preferences: WordMixPreferences) -> bool:
-    return db.scalar(configured_candidates_stmt(db, preferences).with_only_columns(Word.id).limit(1)) is not None
+    excluded = cooldown_word_ids(db, cooldown_days=preferences.cooldown_days)
+    stmt = configured_candidates_stmt(db, preferences, excluded)
+    return db.scalar(stmt.with_only_columns(Word.id).limit(1)) is not None
 
 
 def cooldown_word_ids(db, *, cooldown_days: int) -> set[int]:
@@ -171,14 +191,13 @@ def _candidate_loaders():
 
 
 def _list_smart_review_candidates(db, *, level: int, excluded_ids: set[int], needed: int = 50) -> list[Word]:
-    from sqlalchemy.sql.expression import func as sa_func
     stmt = (
         select(Word)
         .where(Word.language == learning_language(db))
         .options(*_candidate_loaders())
         .where(Word.is_active.is_(True))
         .where(Word.deleted_at.is_(None))
-        .order_by(sa_func.random())
+        .order_by(func.random())
         .limit(needed * 5)
     )
     stmt = stmt.where(Word.knowledge_level == level)
