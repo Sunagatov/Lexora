@@ -1,6 +1,6 @@
 import {useEffect, useId, useRef, useState} from 'react'
 import {createPortal} from 'react-dom'
-import {ApiError} from '@/shared/api/apiError'
+import {ApiError, isUncertainWriteError, SavedLibraryConflict} from '@/shared/api/apiError'
 import {saveFile} from '@/shared/saveFile'
 import {redirectIfUnauthorized} from '@/features/auth/lib/redirectIfUnauthorized'
 import {
@@ -175,8 +175,13 @@ export function WorkbookImportDialog({file, onClose, onApplied}: Props) {
       // A cache refresh failure must not turn a completed import into a failed import.
       await onApplied().catch(() => {})
     } catch (err) {
-      reportError(err)
-      if (err instanceof ApiError && err.status === 409) setPreview(null)
+      if (isUncertainWriteError(err)) {
+        setError('The import may have completed. Choose Apply import again to check or finish the same batch.')
+      } else {
+        reportError(err)
+        // Local sync can block a request before the server sees the plan.
+        if (err instanceof ApiError && err.status === 409 && !(err instanceof SavedLibraryConflict)) setPreview(null)
+      }
     } finally {
       setPending(false)
     }

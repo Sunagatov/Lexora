@@ -65,7 +65,10 @@ preview. PostgreSQL advisory locking coordinates identity checks with word
 creates/updates and JSON bulk writes.
 
 Vocabulary and its result receipt commit together. Retrying the same UUID/hash
-returns the receipt with `replayed: true`. Re-uploading unchanged data reports zero
+returns the receipt with `replayed: true`. After an uncertain response, choose
+**Apply import** again in the same dialog to reuse that batch. A local sync
+conflict also preserves the reviewed preview. A stale plan rejected by the
+server requires a fresh preview. Re-uploading unchanged data reports zero
 changed words. Counts represent distinct entries, not worksheet occurrences.
 
 Completed receipts provide a checksummed recovery record with prior content and

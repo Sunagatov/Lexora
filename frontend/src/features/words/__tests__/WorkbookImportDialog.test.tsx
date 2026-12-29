@@ -1,6 +1,6 @@
 import {fireEvent, render, screen, waitFor} from '@testing-library/react'
 import {beforeEach, describe, expect, it, vi} from 'vitest'
-import {ApiError} from '@/shared/api/apiError'
+import {ApiError, SavedLibraryConflict} from '@/shared/api/apiError'
 import {WorkbookImportDialog} from '@/features/words/components/WorkbookImportDialog'
 import type {WorkbookPreview} from '@/features/words/types/wordTypes'
 import * as api from '@/features/words/api/wordsApi'
@@ -105,6 +105,22 @@ describe('Workbook import review', () => {
     expect(api.applyWordsWorkbook).toHaveBeenNthCalledWith(2, warned)
     expect(onApplied).toHaveBeenCalledOnce()
     expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it.each([
+    [new SavedLibraryConflict('Sync your saved edits first.'), 'Sync your saved edits first.'],
+    [new TypeError('Failed to fetch'), 'Apply import again'],
+  ] as const)('keeps the reviewed batch after %s', async (error, guidance) => {
+    vi.mocked(api.applyWordsWorkbook).mockRejectedValueOnce(error)
+    setup()
+    fireEvent.click(screen.getByRole('button', {name: 'Preview import'}))
+    fireEvent.click(await screen.findByRole('button', {name: 'Apply import'}))
+    expect((await screen.findByRole('alert')).textContent).toContain(guidance)
+    expect(api.applyWordsWorkbook).toHaveBeenCalledOnce()
+    fireEvent.click(screen.getByRole('button', {name: 'Apply import'}))
+    await screen.findByRole('heading', {name: 'Import complete'})
+    expect(api.previewWordsWorkbook).toHaveBeenCalledOnce()
+    expect(api.applyWordsWorkbook).toHaveBeenNthCalledWith(2, plan)
   })
 
   it('requires a fresh preview after concurrent vocabulary edits', async () => {
