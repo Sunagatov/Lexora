@@ -59,16 +59,24 @@ export function wordListReturnState(returnTo: WordLocationState['returnTo']) {
     ...(returnTo?.expandedWordId !== undefined ? {wordListExpandedId: returnTo.expandedWordId} : {})}
 }
 
-export function useWordListScrollRestore(isLoading: boolean) {
+export function useWordListScroll(viewKey: string, isLoading: boolean) {
   const location = useLocation()
+  const container = useRef<HTMLDivElement>(null)
+  const previousView = useRef(viewKey)
   const restoredKey = useRef<string | null>(null)
   const scrollTop = (location.state as {wordListScrollTop?: number} | null)?.wordListScrollTop
   useLayoutEffect(() => {
-    if (isLoading || scrollTop === undefined || restoredKey.current === location.key) return
-    const element = listScrollElement()
-    if (element) {
+    // Wait for real rows. Placeholder content and scroll anchoring can undo
+    // a reset performed when the user clicks Next.
+    const element = container.current
+    if (!element || isLoading) return
+    if (scrollTop !== undefined && restoredKey.current !== location.key) {
       element.scrollTop = scrollTop
       restoredKey.current = location.key
+    } else if (previousView.current !== viewKey) {
+      element.scrollTop = 0
     }
-  }, [isLoading, location.key, scrollTop])
+    previousView.current = viewKey
+  }, [isLoading, location.key, scrollTop, viewKey])
+  return container
 }

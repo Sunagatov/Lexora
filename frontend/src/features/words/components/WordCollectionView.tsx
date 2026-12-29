@@ -12,7 +12,7 @@ function WordTableSkeleton() {
   )
 }
 
-import {useLayoutEffect, useRef, type ReactNode} from 'react'
+import type {ReactNode} from 'react'
 import type {Word, WordKnowledgeLevel} from '@/features/words/types/wordTypes'
 import type {SortOption, CefrLevel, PosValue, CompletenessFilter, KnowledgeFilter, Selection} from '@/features/words/model/wordDomain'
 import type {Topic} from '@/features/topics/types/topicTypes'
@@ -22,7 +22,7 @@ import {WordPagination} from '@/features/words/components/WordPagination'
 import {WordTable} from '@/features/words/components/WordTable'
 import {WordCardList} from '@/features/words/components/WordCardList'
 import {useWordListDisclosure} from '@/features/words/hooks/useWordListDisclosure'
-import {useWordListScrollRestore} from '@/features/words/hooks/useWordListNavigation'
+import {useWordListScroll} from '@/features/words/hooks/useWordListNavigation'
 import {useIsMobile} from '@/shared/hooks/useIsMobile'
 
 type Props = {
@@ -77,26 +77,10 @@ export function WordCollectionView({
   emptyMessage = 'No words match the current filters.',
   onWordSelect, selectedWordId,
 }: Props) {
-  useWordListScrollRestore(isLoading)
   const mobile = useIsMobile()
   const {expandedWordId, toggleExpanded} = useWordListDisclosure(pageWords, isLoading)
-  const filterKey = JSON.stringify([wordSearch, sortBy, thenSortBy, levelFilter, posFilter, cefrFilter, topicFilter, completeness])
-  const scrollRef = useRef<HTMLDivElement>(null)
-  const viewKey = JSON.stringify([filterKey, page, pageSize])
-  const previousViewKey = useRef(viewKey)
-  const resetScroll = useRef(false)
-  useLayoutEffect(() => {
-    if (previousViewKey.current !== viewKey) {
-      resetScroll.current = true
-      previousViewKey.current = viewKey
-    }
-    // Placeholder rows and scroll anchoring can move the viewport again after
-    // a click-time scroll. Reset the actual container once the new rows commit.
-    if (resetScroll.current && !isLoading && scrollRef.current) {
-      scrollRef.current.scrollTop = 0
-      resetScroll.current = false
-    }
-  }, [viewKey, isLoading])
+  const viewKey = JSON.stringify([wordSearch, sortBy, thenSortBy, levelFilter, posFilter, cefrFilter, topicFilter, completeness, page, pageSize])
+  const scrollRef = useWordListScroll(viewKey, isLoading)
   const wordList = {
     ids: navigationIds ?? (navigationWords ?? pageWords).map(word => word.id),
     offset: navigationIds || navigationWords ? 0 : Math.max(0, pageStart - 1),

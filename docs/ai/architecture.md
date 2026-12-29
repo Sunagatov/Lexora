@@ -73,8 +73,8 @@ collection knowledge progress, then sorting, filtering, and search controls. Sea
 sits immediately after Sort and Filters as a permanent inline field; on mobile,
 focusing it expands the field across the control row. The
 heading distinguishes All words, the selected topic, and Daily Word Mix, with a
-matching/collection count when filtered. Progress always covers the collection,
-independent of filters; exact knowledge counts expand from the percentage legend.
+matching count when filtered. Progress covers all matching words across pages.
+Exact knowledge counts expand from the percentage legend.
 The four mobile legend labels and two-decimal percentages share one row; below
 360px, decorative dots are hidden to preserve space for the text.
 Filter chips, reset controls, and detailed sorting appear only in the filter panel.
@@ -89,6 +89,11 @@ Knowledge saves update badges and collection progress while retaining the curren
 page membership/order. Paginated word queries are marked stale without refetching
 for knowledge-only updates, and do not refresh on focus, reconnect, or remount.
 Changing list controls/pages or reloading fetches the current saved ordering.
+
+Topic views load the complete topic for local filtering and navigation. The
+online loader uses pages of 200, passes through query cancellation and rejects
+inconsistent totals or overlapping IDs. A saved library reads the topic from
+one snapshot. The visible page size remains a separate user preference.
 The homepage has no separate My Vocabulary summary card. Daily Word Mix remains
 available through the sidebar/menu. Its shared toolbar shows one knowledge
 distribution bar, an All words / Daily Word Mix breadcrumb and New set beside

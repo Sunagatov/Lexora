@@ -24,7 +24,7 @@ import {SkeletonTable} from '@/shared/components/Skeletons'
 import {queryKeys} from '@/app/queryKeys'
 import {redirectIfUnauthorized} from '@/features/auth/lib/redirectIfUnauthorized'
 import {invalidateWordDependencies, patchWordLevel} from '@/features/words/model/wordCache'
-import {useWordListNavigation, useWordListScrollRestore} from '@/features/words/hooks/useWordListNavigation'
+import {useWordListNavigation, useWordListScroll} from '@/features/words/hooks/useWordListNavigation'
 import {useWordListDisclosure} from '@/features/words/hooks/useWordListDisclosure'
 
 export function AllWordsPage() {
@@ -59,7 +59,6 @@ export function AllWordsPage() {
   const totalPages = s.totalPages
   const loading = wordsQuery.isLoading || wordsQuery.isPlaceholderData
   const {expandedWordId, toggleExpanded} = useWordListDisclosure(words, loading, wordsQuery.isSuccess)
-  useWordListScrollRestore(loading)
   const loadError = wordsQuery.isError ? 'Failed to load words. Please try again.'
     : topicsQuery.isError ? 'Failed to load topics. Please try again.'
     : s.summaryQuery.isError ? 'Failed to load vocabulary progress. Please try again.' : null
@@ -72,6 +71,7 @@ export function AllWordsPage() {
     })
   }, [words])
   const viewKey = JSON.stringify([search, pos, cefr, level, completeness, page, pageSize, s.sortBy, s.thenSortBy, s.topicFilter])
+  const scrollRef = useWordListScroll(viewKey, loading)
   useEffect(() => { setActionError(null); setSelected(new Set()) }, [viewKey])
 
   const toggleSelect = (id: number) => setSelected(prev => {
@@ -144,7 +144,7 @@ export function AllWordsPage() {
   const hasFilters = !!(search || pos || cefr || level !== 'all' || completeness !== 'all' || s.topicFilter.length)
 
   return (
-    <div className="all-words-page">
+    <div ref={scrollRef} className="all-words-page">
       <Breadcrumb items={[{label: 'Home', onClick: () => navigate(routes.home)}, {label: 'All Words', isActive: true}]} />
 
       <WordCollectionToolbar

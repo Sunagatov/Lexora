@@ -181,3 +181,23 @@ it('prevents individual rating saves while a bulk update is pending', async () =
   await act(async () => { finish({updated: 1}) })
   expect((screen.getByRole('button', {name: 'Strong'}) as HTMLButtonElement).disabled).toBe(false)
 })
+
+it('resets the bulk list scroll after delayed and cached page changes', async () => {
+  let finish!: (value: WordListResponse) => void
+  const pending = new Promise<WordListResponse>(resolve => { finish = resolve })
+  vi.mocked(fetchWordList).mockImplementation(async params => params?.page === 2
+    ? pending : {...page([alpha]), total: 2, total_pages: 2})
+  const {container} = render(<AllWordsPage />, {wrapper: Wrapper})
+  const list = container.querySelector('.all-words-page')!
+  await screen.findByRole('button', {name: 'Add alpha to Favorites'})
+  list.scrollTop = 700
+  fireEvent.click(screen.getByRole('button', {name: 'Next page'}))
+  list.scrollTop = 300
+  await act(async () => finish({...page([bravo]), page: 2, total: 2, total_pages: 2}))
+  await screen.findByRole('button', {name: 'Add bravo to Favorites'})
+  expect(list.scrollTop).toBe(0)
+  list.scrollTop = 500
+  fireEvent.click(screen.getByRole('button', {name: 'Previous page'}))
+  await screen.findByRole('button', {name: 'Add alpha to Favorites'})
+  expect(list.scrollTop).toBe(0)
+})

@@ -376,10 +376,13 @@ location and queue sequence.
 
 Temporary completion failures have bounded retries because completion is
 idempotent. A refetched completed item clears its warning; failures from a
-replaced mix are not offered for retry. An uncertain rating response instead
-reads the word back within its write queue: a matching saved level confirms
-success without repeating the review event. Authentication/validation rejections
-and content edits are not treated as successful ratings.
+replaced mix are not offered for retry. Saved copies reject completion against
+expired or inactive sets with 404 and renew the set on the next read.
+
+When a rating or favorite response is lost, the client reads the word back
+within its write queue. It accepts a matching ID and single changed field
+without repeating the write. A failed check, an explicit authentication or
+validation rejection, or a mixed content edit cannot confirm success.
 
 ## AI Curation
 
@@ -391,6 +394,9 @@ All current curation docs should use schema `lexora.ai-curation.v2`.
 - `POST /api/ai-curation/import` — dry-run or apply v2 curation payload.
 
 Export query params include `lean`, `needs_examples_only`, `page`, and `page_size`.
+Topic counts include undeleted words in the topic's learning language.
+An out-of-range page returns an empty list with the matching total, including
+when the requested offset is larger than a database integer.
 Both AI formats restrict word reads to the selected learning library and source
 subtree. Imports take the word writer lock before checking exported timestamps.
 The full v2 format supports `pronunciation_ipa` on export, create and update.
