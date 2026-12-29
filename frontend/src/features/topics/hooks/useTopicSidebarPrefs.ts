@@ -11,7 +11,8 @@ function loadUnknown(key: string): unknown {
 }
 
 function save(key: string, val: unknown) {
-  localStorage.setItem(key, JSON.stringify(val))
+  try { localStorage.setItem(key, JSON.stringify(val)) }
+  catch { /* Keep the current choice for this visit. */ }
 }
 
 export function sanitizeBoolean(raw: unknown, fallback: boolean): boolean {

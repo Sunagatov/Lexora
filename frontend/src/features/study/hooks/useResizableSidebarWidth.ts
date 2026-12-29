@@ -10,77 +10,55 @@ function clampSidebarWidth(width: number) {
 }
 
 function loadSidebarWidth() {
-  if (typeof window === 'undefined') return DEFAULT_SIDEBAR_WIDTH
-  const raw = Number.parseInt(window.localStorage.getItem(SIDEBAR_WIDTH_KEY) ?? '', 10)
-  return Number.isFinite(raw) ? clampSidebarWidth(raw) : DEFAULT_SIDEBAR_WIDTH
+  try {
+    const width = Number.parseInt(localStorage.getItem(SIDEBAR_WIDTH_KEY) ?? '', 10)
+    return Number.isFinite(width) ? clampSidebarWidth(width) : DEFAULT_SIDEBAR_WIDTH
+  } catch { return DEFAULT_SIDEBAR_WIDTH }
 }
 
 export function useResizableSidebarWidth() {
-  const [sidebarWidth, setSidebarWidth] = useState(() => loadSidebarWidth())
+  const [sidebarWidth, setSidebarWidth] = useState(loadSidebarWidth)
   const [isResizing, setIsResizing] = useState(false)
-  const dragStartRef = useRef({x: 0, width: sidebarWidth})
-  const isResizingRef = useRef(isResizing)
-  const resizeListenersRef = useRef<{
-    move?: (event: PointerEvent) => void
-    up?: () => void
-  }>({})
+  const releaseDrag = useRef<(() => void) | null>(null)
 
-  useEffect(() => {
-    isResizingRef.current = isResizing
-  }, [isResizing])
-
-  useEffect(() => {
-    if (isResizing) return
-    window.localStorage.setItem(SIDEBAR_WIDTH_KEY, String(sidebarWidth))
-  }, [sidebarWidth, isResizing])
-
-  useEffect(() => {
-    return () => {
-      const {move, up} = resizeListenersRef.current
-      if (move) window.removeEventListener('pointermove', move)
-      if (up) {
-        window.removeEventListener('pointerup', up)
-        window.removeEventListener('pointercancel', up)
-      }
-      document.body.style.cursor = ''
-      document.body.style.userSelect = ''
-    }
-  }, [])
+  useEffect(() => () => releaseDrag.current?.(), [])
 
   function handleSidebarResizeDown(event: ReactPointerEvent<HTMLDivElement>) {
-    if (event.button !== 0) return
+    if (event.button !== 0 || releaseDrag.current) return
     event.preventDefault()
-    dragStartRef.current = {x: event.clientX, width: sidebarWidth}
+    const {pointerId, clientX} = event
+    const {cursor, userSelect} = document.body.style
+    let width = sidebarWidth
     setIsResizing(true)
     document.body.style.cursor = 'col-resize'
     document.body.style.userSelect = 'none'
 
-    const move = (moveEvent: PointerEvent) => {
-      if (!isResizingRef.current) return
-      const nextWidth = clampSidebarWidth(dragStartRef.current.width + (moveEvent.clientX - dragStartRef.current.x))
-      setSidebarWidth(nextWidth)
+    function move(pointer: PointerEvent) {
+      if (pointer.pointerId !== pointerId) return
+      width = clampSidebarWidth(sidebarWidth + pointer.clientX - clientX)
+      setSidebarWidth(width)
     }
 
-    const up = () => {
-      if (!isResizingRef.current) return
+    function finish(pointer: PointerEvent) {
+      if (pointer.pointerId !== pointerId) return
+      releaseDrag.current?.()
       setIsResizing(false)
-      document.body.style.cursor = ''
-      document.body.style.userSelect = ''
-      window.removeEventListener('pointermove', move)
-      window.removeEventListener('pointerup', up)
-      window.removeEventListener('pointercancel', up)
-      resizeListenersRef.current = {}
+      try { localStorage.setItem(SIDEBAR_WIDTH_KEY, String(width)) }
+      catch { /* Keep the current width for this visit. */ }
     }
 
-    resizeListenersRef.current = {move, up}
+    releaseDrag.current = () => {
+      document.body.style.cursor = cursor
+      document.body.style.userSelect = userSelect
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', finish)
+      window.removeEventListener('pointercancel', finish)
+      releaseDrag.current = null
+    }
     window.addEventListener('pointermove', move)
-    window.addEventListener('pointerup', up)
-    window.addEventListener('pointercancel', up)
+    window.addEventListener('pointerup', finish)
+    window.addEventListener('pointercancel', finish)
   }
 
-  return {
-    sidebarWidth,
-    isResizing,
-    handleSidebarResizeDown,
-  }
+  return {sidebarWidth, isResizing, handleSidebarResizeDown}
 }
