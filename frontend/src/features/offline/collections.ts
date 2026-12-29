@@ -28,12 +28,12 @@ function descendants(parents: Map<number, number | null>, roots: number[]) {
   return ids
 }
 
-function activeParents(replica: Replica) {
-  return new Map(replica.topics.filter(t => !t.deleted_at && inLanguage(t)).map(t => [t.id, t.parent_topic_id ?? null]))
+function activeParents(replica: Replica, language: string = languagePreferences().language) {
+  return new Map(replica.topics.filter(t => !t.deleted_at && (t.language ?? 'en') === language).map(t => [t.id, t.parent_topic_id ?? null]))
 }
 
-export function activeTopicIds(replica: Replica) {
-  return new Set(activeParents(replica).keys())
+export function activeTopicIds(replica: Replica, language?: string) {
+  return new Set(activeParents(replica, language).keys())
 }
 
 export function visibleWord(replica: Replica, word: Word, topicIds = activeTopicIds(replica)): Word {

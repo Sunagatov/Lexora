@@ -433,7 +433,7 @@ it('retries deferred iOS sign-out with the session CSRF token', async () => {
   vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
   fake.network.mockResolvedValueOnce({csrf_token: 'test-only'}).mockResolvedValueOnce({ok: true})
   await expect(request('/auth/session')).resolves.toMatchObject({authenticated: false})
-  expect(fake.network).toHaveBeenLastCalledWith('/auth/logout', {method: 'POST', headers: {'X-CSRF-Token': 'test-only'}})
+  expect(fake.network).toHaveBeenLastCalledWith('/auth/logout', {method: 'POST', headers: {'X-CSRF-Token': 'test-only'}, signal: expect.any(AbortSignal)})
   expect(localStorage.getItem('lexora-offline-logout')).toBeNull()
 })
 
@@ -885,4 +885,64 @@ it('keeps the local create queued when a receipt returns a temporary ID', async 
   expect(offline.offlineStatus().error).toContain('verify the upload receipt')
   expect(fake.replica!.changes).toEqual(queued)
   expect(fake.replica!.topicAliases).toBeUndefined()
+})
+
+it('restores a verified mix in another library without leaking or losing progress', async () => {
+  const {offline, request} = await setup()
+  const {remapId} = await import('../changes')
+  remapId(fake.replica!, 'topic', -1, 1)
+  remapId(fake.replica!, 'word', -2, 21)
+  const en = await request('/api/smart-review') as StudyQueue
+  const backup = structuredClone(fake.replica!)
+  const spanish = {...backup.words[0], id: 22, language: 'es' as const, term: 'hola', topic_ids: [2]}
+  backup.words.push(spanish)
+  backup.topics.push({...backup.topics[0], id: 2, language: 'es', name: 'Saludos'})
+  backup.mixes!.es = {...en, id: -5, total_count: 2, completed_count: 1, items: [
+    {...en.items[0], id: -6, word_id: 22, word: spanish, is_completed: true},
+    {...en.items[0], id: -7}, // Inconsistent English reference must be dropped.
+  ]}
+  await offline.restoreOfflineBackup(backup)
+  vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
+  fake.network.mockResolvedValueOnce({version: 1, words: backup.words, topics: backup.topics})
+  await offline.resumeOfflineSync()
+  expect(fake.replica!.mixes!.en.total_count).toBe(1)
+  expect(fake.replica!.mixes!.es).toMatchObject({total_count: 1, completed_count: 1,
+    items: [{id: -6, word_id: 22, is_completed: true, word: {topic_ids: [2]}}]})
+})
+
+it.each(['remove', 'resume', 'replace', 'logout'])('keeps unverified recall when storage fails during %s', async action => {
+  const {request, offline} = await setup()
+  const history = await import('@/features/stats/model/recallHistory')
+  vi.spyOn(history, 'pendingRecallCount').mockRejectedValue(new Error('Cannot read practice history'))
+  fake.replica!.restorePaused = true
+  const before = structuredClone(fake.replica!)
+  vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
+  const operation = () => {
+    if (action === 'remove') return offline.removeOffline()
+    if (action === 'resume') return offline.resumeOfflineSync()
+    if (action === 'replace') return offline.restoreOfflineBackup({...before, words: []})
+    return request('/auth/logout', {method: 'POST'})
+  }
+  await expect(operation()).rejects.toThrow('Cannot read practice history')
+  expect(fake.write).not.toHaveBeenCalled()
+  expect(fake.replica).toEqual(before)
+  expect(fake.network).not.toHaveBeenCalled()
+})
+
+it('finishes a deferred sign-out before starting a new session', async () => {
+  const {request} = await setup(true)
+  localStorage.setItem('lexora-offline-logout', '1')
+  fake.network.mockResolvedValueOnce({ok: true}).mockResolvedValueOnce({ok: true, csrf_token: 'test-only'})
+  await request('/auth/login', {method: 'POST'})
+  expect(fake.network.mock.calls.map(([path]) => path)).toEqual(['/auth/logout', '/auth/login'])
+  expect(localStorage.getItem('lexora-offline-logout')).toBeNull()
+})
+
+it('keeps a failed deferred logout for retry without starting a new session', async () => {
+  const {request} = await setup(true)
+  localStorage.setItem('lexora-offline-logout', '1')
+  fake.network.mockRejectedValueOnce(new TypeError('Disconnected'))
+  await expect(request('/auth/login', {method: 'POST'})).rejects.toThrow('Disconnected')
+  expect(fake.network.mock.calls.map(([path]) => path)).toEqual(['/auth/logout'])
+  expect(localStorage.getItem('lexora-offline-logout')).toBe('1')
 })

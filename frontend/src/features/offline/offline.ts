@@ -5,15 +5,14 @@ import {initializeMixProgress, readReplica, withOfflineLock, writeMixState, writ
 import {changeItem, changeWordBatch, remapId} from './changes'
 import {applySnapshotUpdate, collectSnapshotPages, fetchCatalogEpoch, fetchSnapshot, fetchSnapshotUpdate, hasMoreSnapshotRows, refreshAcceptedEdit, snapshotChangesWordPages} from './snapshotSync'
 import {languagePreferences} from '@/features/languages/api'
-import {activeTopicIds, inLanguage, scopedReplica, listWords, wordSummary, sidebarStats, visibleWord} from './collections'
+import {activeTopicIds, scopedReplica, listWords, wordSummary, sidebarStats, visibleWord} from './collections'
 import {ORPHAN_RECALL_ERROR} from './types'
 import type {Change, OfflineBackup, OfflineConflict, OfflineWord, RemappedWords, Replica} from './types'
 import {changeLabel, chooseUploads, describeRejected, repairRejectedCreations, retryAgainstServer, undoRejected, uploadChanges} from './queuedChanges'
 import type {StudyQueue} from '@/features/smart-review/types/studyQueueTypes'
 import {CSRF_TOKEN_STORAGE_KEY} from '@/shared/auth/storage'
 import {hasOfflineAccess, rememberOfflineAccess, revokeOfflineAccess} from '@/shared/auth/offlineAccess'
-import {preferencesSnapshot} from '@/features/preferences/api'
-import {selectWordMix} from '@/features/smart-review/model/selectWordMix'
+import {newMix, readMix, verifiedMixProgress} from './savedMix'
 import {clearRecallHistory, exportPendingRecallAttempts, pendingRecallCount, refreshOfflinePractice, refreshRecallSyncStatus, syncRecallAttempts} from '@/features/stats/model/recallHistory'
 import type {RecallAttempt} from '@/features/stats/model/recallHistory'
 import {isIOSApp} from '@/shared/platform'
@@ -64,33 +63,6 @@ function isNetworkFailure(error: unknown) {
 
 function supportsIOSOffline() {
   return 'indexedDB' in window && !!navigator.locks && typeof globalThis.crypto?.randomUUID === 'function'
-}
-
-function newMix(replica: Replica): StudyQueue {
-  replica.mixReviewedAt ??= {}
-  for (const mix of [...Object.values(replica.mixes ?? {}), ...(replica.mix ? [replica.mix] : [])]) {
-    for (const item of mix.items) {
-      if (item.is_completed && item.completed_at && (!replica.mixReviewedAt[item.word_id] || item.completed_at > replica.mixReviewedAt[item.word_id])) {
-        replica.mixReviewedAt[item.word_id] = item.completed_at
-      }
-    }
-  }
-  const words = selectWordMix(replica.words.filter(inLanguage), preferencesSnapshot().values.word_mix, replica.mixReviewedAt)
-  const topicIds = activeTopicIds(replica)
-  const now = new Date().toISOString()
-  return {id: replica.nextId--, generated_at: now, expires_at: new Date(Date.now() + 86_400_000).toISOString(), is_active: true, total_count: words.length, completed_count: 0,
-    items: words.map((word, position) => ({id: replica.nextId--, word_id: word.id, position, word: visibleWord(replica, word, topicIds), is_completed: false, completed_at: null}))}
-}
-
-function readMix(replica: Replica, mix: StudyQueue): StudyQueue {
-  const itemWordIds = new Set(mix.items.map(item => item.word_id))
-  const words = new Map(replica.words.filter(word => !word.deleted_at && inLanguage(word) && itemWordIds.has(word.id)).map(word => [word.id, word]))
-  const topicIds = activeTopicIds(replica)
-  const items = mix.items.flatMap(item => {
-    const word = words.get(item.word_id)
-    return word ? [{...item, word: visibleWord(replica, word, topicIds)}] : []
-  })
-  return {...mix, items, total_count: items.length, completed_count: items.filter(item => item.is_completed).length}
 }
 
 const replicaReads = new Set(['/api/config/public', '/api/words', '/api/topics', '/api/topics/sidebar-stats',
@@ -195,6 +167,29 @@ function retryOfflineStorage() {
   if (document.visibilityState !== 'hidden') void initializeOffline(refreshQueries)
 }
 
+const deferredLogoutKey = 'lexora-offline-logout'
+
+async function finishDeferredLogout(network: typeof networkRequest) {
+  await withOfflineLock(async () => {
+    // Another tab may have completed the sign-out while we waited.
+    if (!localStorage.getItem(deferredLogoutKey)) return
+    try {
+      // Native requests need a fresh CSRF token after local sign-out.
+      const session = isIOSApp
+        ? await network<{csrf_token: string}>('/auth/session', {signal: AbortSignal.timeout(10_000)})
+        : undefined
+      await network('/auth/logout', {
+        method: 'POST',
+        signal: AbortSignal.timeout(10_000),
+        headers: session ? {'X-CSRF-Token': session.csrf_token} : undefined,
+      })
+    } catch (error) {
+      if (!(error instanceof ApiError && error.status === 401)) throw error
+    }
+    localStorage.removeItem(deferredLogoutKey)
+  })
+}
+
 export function initializeOffline(onRefresh: (resetLists?: boolean) => void): Promise<void> {
   refreshQueries = onRefresh
   initialized ??= (async () => {
@@ -220,24 +215,13 @@ export function initializeOffline(onRefresh: (resetLists?: boolean) => void): Pr
       }
     }
     setRequestAdapter(async (path, init, network) => {
+      if ((path === '/auth/session' || path === '/auth/login') && localStorage.getItem(deferredLogoutKey)) {
+        // Finish revoking the old cookie before login can replace it.
+        if (navigator.onLine) await finishDeferredLogout(network)
+        if (path === '/auth/session') return {authenticated: false, csrf_token: ''}
+        if (!navigator.onLine) throw new ApiError(503, 'Reconnect to sign in.')
+      }
       if (path === '/auth/session') {
-        if (localStorage.getItem('lexora-offline-logout')) {
-          if (navigator.onLine) {
-            if (isIOSApp) {
-              // A native request still needs the session's CSRF token.
-              try {
-                const session = await network<{csrf_token: string}>('/auth/session', {signal: AbortSignal.timeout(10_000)})
-                await network('/auth/logout', {method: 'POST', headers: {'X-CSRF-Token': session.csrf_token}})
-              } catch (error) {
-                if (!(error instanceof ApiError && error.status === 401)) throw error
-              }
-            } else {
-              await network('/auth/logout', {method: 'POST'})
-            }
-            localStorage.removeItem('lexora-offline-logout')
-          }
-          return {authenticated: false, csrf_token: ''}
-        }
         if (isIOSApp && !navigator.onLine && status.saved) {
           notify({offline: true})
           return {authenticated: hasOfflineAccess(), csrf_token: ''}
@@ -257,7 +241,7 @@ export function initializeOffline(onRefresh: (resetLists?: boolean) => void): Pr
         await syncRecallAttempts()
         return withOfflineLock(async () => {
           const replica = await readReplica()
-          const recallPending = await pendingRecallCount().catch(() => 0)
+          const recallPending = await pendingRecallCount()
           if ((replica?.changes.length || recallPending || replica?.stagedRecall?.length) &&
             !window.confirm('You have unsynced edits or recall attempts. Signing out will remove them from this device. Sign out anyway?')) {
             throw new ApiError(499, 'Sign-out cancelled')
@@ -265,7 +249,7 @@ export function initializeOffline(onRefresh: (resetLists?: boolean) => void): Pr
           try { await network(path, {...init, signal: init.signal ?? AbortSignal.timeout(10_000)}) }
           catch (error) {
             if (path === '/auth/logout-all' || error instanceof ApiError) throw error
-            localStorage.setItem('lexora-offline-logout', '1')
+            localStorage.setItem(deferredLogoutKey, '1')
           }
           revokeOfflineAccess()
           await persist()
@@ -558,11 +542,16 @@ async function settleOfflineChange(changeId: string, choice: 'server' | 'device'
   await syncOffline(true, false)
 }
 
+async function hasUnverifiedRecall(replica: Replica | undefined) {
+  // A failed read cannot establish that removing the restore hold is safe.
+  return !!replica?.restorePaused && replica.stagedRecall === undefined && !replica.catalogEpoch &&
+    await pendingRecallCount() > 0
+}
+
 export async function removeOffline(confirmedStagedRecall = 0, confirmedPending = 0, confirmedRevision?: string) {
   await withOfflineLock(async () => {
     const current = await readReplica()
-    if (current?.restorePaused && current.stagedRecall === undefined && !current.catalogEpoch &&
-      await pendingRecallCount().catch(() => 0)) {
+    if (await hasUnverifiedRecall(current)) {
       throw new Error('This older restored copy includes unverified recall. Export it before signing out to clear it.')
     }
     if (current?.changes.length && (current.changes.length > confirmedPending || current.revision !== confirmedRevision)) {
@@ -580,7 +569,7 @@ export async function removeOffline(confirmedStagedRecall = 0, confirmedPending 
 export async function restoreOfflineBackup({recallAttempts, ...replica}: OfflineBackup) {
   await withOfflineLock(async () => {
     const current = await readReplica()
-    if (current?.changes.length || current?.stagedRecall?.length) {
+    if (current?.changes.length || current?.stagedRecall?.length || await hasUnverifiedRecall(current)) {
       throw new Error('Sync your current edits or export and remove the restored copy before replacing it.')
     }
     await persist({...replica, revisions: undefined, cursor: undefined, forceWordIds: undefined, forceTopicIds: undefined,
@@ -595,8 +584,7 @@ export async function resumeOfflineSync() {
   if (syncing) await syncing
   const restored = await withOfflineLock(readReplica)
   if (!restored?.restorePaused) return
-  if (restored.changes.length || restored.stagedRecall?.length ||
-    (!restored.catalogEpoch && restored.stagedRecall === undefined && await pendingRecallCount().catch(() => 0))) {
+  if (restored.changes.length || restored.stagedRecall?.length || await hasUnverifiedRecall(restored)) {
     if (!restored.catalogEpoch) throw new Error('This older backup has no library identity. You can browse it or export it. Its saved changes cannot be uploaded.')
     const {epoch} = await fetchCatalogEpoch()
     if (epoch !== restored.catalogEpoch) throw new Error('This backup belongs to a different Lexora library. Its saved changes cannot be uploaded here.')
@@ -607,20 +595,8 @@ export async function resumeOfflineSync() {
     if (!replica?.restorePaused || replica.revision !== restored.revision) throw new Error('The saved library changed. Try resuming it again.')
     const {stagedRecall, ...library} = replica
     if (fresh) {
-      const previous = new Map(library.words.map(word => [word.id, word]))
-      const sameWords = new Set(fresh.words.filter(word => {
-        const old = previous.get(word.id)
-        return old && old.language === word.language && old.term === word.term &&
-          Number.isFinite(Date.parse(word.created_at)) && Date.parse(old.created_at) === Date.parse(word.created_at)
-      }).map(word => word.id))
       const canonical = applySnapshotUpdate({...library, wordAliases: undefined, wordAliasCreatedAt: undefined, topicAliases: undefined}, fresh)
-      const preserveMix = (mix: StudyQueue) => {
-        const items = mix.items.filter(item => sameWords.has(item.word_id))
-        return readMix(canonical, {...mix, items})
-      }
-      const mixes = library.mixes && Object.fromEntries(Object.entries(library.mixes).map(([language, mix]) => [language, preserveMix(mix)]))
-      const mixReviewedAt = library.mixReviewedAt && Object.fromEntries(Object.entries(library.mixReviewedAt).filter(([id]) => sameWords.has(Number(id))))
-      await persist({...canonical, mixes, mix: library.mix && preserveMix(library.mix), mixReviewedAt, restorePaused: undefined}, true)
+      await persist({...canonical, ...verifiedMixProgress(library, canonical), restorePaused: undefined}, true)
       return
     }
     await persist({...library, restorePaused: undefined}, false, false, stagedRecall)

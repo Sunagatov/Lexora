@@ -76,6 +76,9 @@ Active frontend feature areas:
   - Study preferences also owns the device-local vocabulary swipe style (Classic by default or Slide to reveal); it does not change Daily Word Mix gestures or ratings.
 - `frontend/src/features/words/`
 - `frontend/src/features/smart-review/`
+- `frontend/src/features/offline/`
+  - `savedMix.ts` builds device queues and restores progress per learning language. Older copies require a match on ID, language, term and creation time.
+  - `offline.ts` coordinates sign-in, deferred sign-out and sync. An unreadable recall store cannot establish that unverified practice history is empty.
 - `frontend/src/features/trash/`
 - `frontend/src/features/stats/`
 
