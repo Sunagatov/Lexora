@@ -1,6 +1,6 @@
-import {useCallback, useEffect, useRef} from 'react'
+import {useEffect, useRef} from 'react'
 import {useLocation} from 'react-router-dom'
-import {recordUsageEvent} from '@/features/stats/api/statsApi'
+import {recordUsageEvent, type UsageEventPayload} from '@/features/stats/api/statsApi'
 import {languagePreferences} from '@/features/languages/api'
 import {redirectIfUnauthorized} from '@/features/auth/lib/redirectIfUnauthorized'
 
@@ -10,153 +10,131 @@ const TICK_INTERVAL_MS = 5000
 const IDLE_TIMEOUT_MS = 60_000
 const ROTATE_AFTER_GAP_MS = 30 * 60_000
 
-type PendingUsageEvent = {
-  eventKey: string
-  sessionKey: string
-  route: string
-  activeSeconds: number
-}
-
 function newKey(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID()
-  }
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID()
   return `usage_${Date.now()}_${Math.random().toString(16).slice(2)}`
 }
 
-function getSessionKey(): string {
-  const stored = sessionStorage.getItem(SESSION_STORAGE_KEY)
-  if (stored) return stored
-  const sessionKey = newKey()
-  sessionStorage.setItem(SESSION_STORAGE_KEY, sessionKey)
-  return sessionKey
+function sessionKey(rotate = false) {
+  const key = newKey()
+  try {
+    const stored = !rotate && sessionStorage.getItem(SESSION_STORAGE_KEY)
+    if (stored && stored.length >= 8 && stored.length <= 64) return stored
+    sessionStorage.setItem(SESSION_STORAGE_KEY, key)
+  } catch { /* Usage tracking can continue in memory. */ }
+  return key
+}
+
+function usageBuffer() {
+  const language = languagePreferences().language
+  const queue: UsageEventPayload[] = []
+  let uploading = false
+
+  async function flush(seconds: number, session: string, route: string | null) {
+    // Never change an event after its first send. A failed request may have
+    // reached the server, which deduplicates retries by event key.
+    if (seconds > 0) {
+      const tail = queue[queue.length - 1]
+      if (queue.length > 1 && tail.session_key === session && tail.route === route && tail.active_seconds + seconds <= 86_400) {
+        tail.active_seconds += seconds
+      } else {
+        queue.push({event_key: newKey(), session_key: session, route, active_seconds: seconds})
+      }
+    }
+    if (uploading || !queue.length) return
+    uploading = true
+    try {
+      while (queue.length) {
+        await recordUsageEvent(queue[0], language)
+        queue.shift()
+      }
+    } catch (error) {
+      redirectIfUnauthorized(error)
+    } finally {
+      uploading = false
+    }
+  }
+  return flush
 }
 
 export function UsageTracker() {
-  const language = useRef(languagePreferences().language).current
   const {pathname} = useLocation()
-  const sessionKeyRef = useRef<string>(getSessionKey())
-  const routeRef = useRef(pathname)
-  const lastActivityAtRef = useRef(Date.now())
-  const lastTickAtRef = useRef(Date.now())
-  const pendingSecondsRef = useRef(0)
-  const pendingEventRef = useRef<PendingUsageEvent | null>(null)
-  const visibleRef = useRef(typeof document === 'undefined' ? false : document.visibilityState === 'visible')
-
-  const accrueActiveTime = useCallback((now = Date.now()) => {
-    if (!visibleRef.current) {
-      lastTickAtRef.current = now
-      return
-    }
-    if (now - lastActivityAtRef.current > IDLE_TIMEOUT_MS) {
-      lastTickAtRef.current = now
-      return
-    }
-
-    const elapsedMs = Math.max(0, now - lastTickAtRef.current)
-    if (elapsedMs <= 0) return
-
-    pendingSecondsRef.current += elapsedMs / 1000
-    lastTickAtRef.current = now
-  }, [])
-
-  const flushPending = useCallback(async (now = Date.now()) => {
-    accrueActiveTime(now)
-
-    if (pendingEventRef.current === null) {
-      const seconds = Math.floor(pendingSecondsRef.current)
-      if (seconds <= 0) return
-      pendingSecondsRef.current -= seconds
-      pendingEventRef.current = {
-        eventKey: newKey(),
-        sessionKey: sessionKeyRef.current,
-        route: routeRef.current,
-        activeSeconds: seconds,
-      }
-    }
-
-    const event = pendingEventRef.current
-    if (!event) return
-
-    try {
-      await recordUsageEvent({
-        event_key: event.eventKey,
-        session_key: event.sessionKey,
-        route: event.route,
-        active_seconds: event.activeSeconds,
-      }, language)
-      pendingEventRef.current = null
-    } catch (error) {
-      redirectIfUnauthorized(error)
-      // Keep the pending payload for the next flush attempt.
-    }
-  }, [accrueActiveTime, language])
+  const changeRoute = useRef<(path: string) => void>(() => {})
 
   useEffect(() => {
-    void flushPending()
-    routeRef.current = pathname
-  }, [flushPending, pathname])
+    const send = usageBuffer()
+    let session = sessionKey()
+    let route: string | null = null
+    let lastActivity = Date.now()
+    let lastTick = lastActivity
+    let activeMs = 0
+    let visible = document.visibilityState === 'visible'
 
-  useEffect(() => {
+    function accrue(now: number) {
+      const end = Math.min(now, lastActivity + IDLE_TIMEOUT_MS)
+      if (visible) activeMs += Math.max(0, end - lastTick)
+      lastTick = now
+    }
+
+    function flush(now = Date.now()) {
+      accrue(now)
+      const seconds = Math.floor(activeMs / 1000)
+      activeMs -= seconds * 1000
+      void send(seconds, session, route)
+    }
+
+    changeRoute.current = path => {
+      flush()
+      // Long encoded topic slugs exceed the API's optional route field.
+      route = path.length <= 128 ? path : null
+    }
+
     function markActivity() {
       const now = Date.now()
-      if (now - lastActivityAtRef.current > ROTATE_AFTER_GAP_MS) {
-        void flushPending(now)
-        sessionKeyRef.current = newKey()
-        sessionStorage.setItem(SESSION_STORAGE_KEY, sessionKeyRef.current)
-        pendingEventRef.current = null
-        pendingSecondsRef.current = 0
+      accrue(now)
+      if (now - lastActivity > ROTATE_AFTER_GAP_MS) {
+        flush(now)
+        session = sessionKey(true)
+        activeMs = 0
       }
-      lastActivityAtRef.current = now
-      visibleRef.current = document.visibilityState === 'visible'
+      lastActivity = now
+      visible = document.visibilityState === 'visible'
     }
 
     function handleVisibilityChange() {
-      const now = Date.now()
-      if (document.visibilityState === 'visible') {
-        if (now - lastActivityAtRef.current > ROTATE_AFTER_GAP_MS) {
-          void flushPending(now)
-          sessionKeyRef.current = newKey()
-          sessionStorage.setItem(SESSION_STORAGE_KEY, sessionKeyRef.current)
-          pendingEventRef.current = null
-          pendingSecondsRef.current = 0
-        }
-        lastActivityAtRef.current = now
-        lastTickAtRef.current = now
-        visibleRef.current = true
-        return
+      if (document.visibilityState === 'visible') markActivity()
+      else {
+        flush()
+        visible = false
       }
-
-      void flushPending(now)
-      visibleRef.current = false
     }
 
     function handlePageHide() {
-      void flushPending(Date.now())
+      flush()
+      visible = false
     }
 
     const activityEvents = ['pointerdown', 'keydown', 'touchstart', 'scroll', 'mousemove'] as const
-    activityEvents.forEach((eventName) => window.addEventListener(eventName, markActivity, {passive: true}))
+    activityEvents.forEach(name => window.addEventListener(name, markActivity, {passive: true}))
     document.addEventListener('visibilitychange', handleVisibilityChange)
     window.addEventListener('pagehide', handlePageHide)
-
-    const intervalId = window.setInterval(() => {
+    window.addEventListener('pageshow', markActivity)
+    const timer = window.setInterval(() => {
       const now = Date.now()
-      accrueActiveTime(now)
-
-      if (pendingSecondsRef.current >= FLUSH_THRESHOLD_SECONDS) {
-        void flushPending(now)
-      }
+      accrue(now)
+      if (activeMs >= FLUSH_THRESHOLD_SECONDS * 1000) flush(now)
     }, TICK_INTERVAL_MS)
 
     return () => {
-      activityEvents.forEach((eventName) => window.removeEventListener(eventName, markActivity))
+      activityEvents.forEach(name => window.removeEventListener(name, markActivity))
       document.removeEventListener('visibilitychange', handleVisibilityChange)
       window.removeEventListener('pagehide', handlePageHide)
-      window.clearInterval(intervalId)
-      void flushPending(Date.now())
+      window.removeEventListener('pageshow', markActivity)
+      window.clearInterval(timer)
+      flush()
     }
-  }, [accrueActiveTime, flushPending])
+  }, [])
 
+  useEffect(() => { changeRoute.current(pathname) }, [pathname])
   return null
 }

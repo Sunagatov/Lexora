@@ -12,7 +12,7 @@ export const fetchRevisitWords = (group: RevisitGroup, page: number, signal?: Ab
 export const fetchRevisitPractice = (group: RevisitGroup, page: number, signal?: AbortSignal) =>
   request<Word[]>(`/api/stats/learning/revisit/practice?group=${group}&page=${page}`, {signal})
 
-type UsageEventPayload = {
+export type UsageEventPayload = {
   event_key: string
   session_key: string
   route: string | null
@@ -24,6 +24,7 @@ export async function recordUsageEvent(payload: UsageEventPayload, language = la
     method: 'POST',
     body: JSON.stringify(payload),
     keepalive: true,
+    signal: AbortSignal.timeout(15_000),
     headers: {'X-Lexora-Language': language},
   })
 }
