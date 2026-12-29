@@ -3,6 +3,10 @@
 > Full trace: Frontend UI → Hooks → API calls → Backend endpoints → DB operations
 > Scanned: 2026-05-03
 >
+> For current imports, see [Reviewed workbook imports](../bulk-workbook-import.md).
+> The web app now uses Library & data, a preview and a separate apply request.
+> The original direct upload flow below is historical.
+>
 > ⚠️ The flows below describe the **pre-implementation** state. See [Post-Implementation Summary](#post-implementation-summary) at the bottom for what changed.
 
 ---
@@ -759,7 +763,7 @@ User types 201+ chars → POST /api/topics
 User imports an XLSX file via topic sidebar
 → handleImportWorkbookChange() → importWordsWorkbook(file)
 → POST /api/words/import/xlsx (FormData)
-→ Backend: import_words_workbook() → create_new_word_from_row()
+→ Legacy backend: import_words_workbook() → create_new_word_from_row()
 → Words created with whatever data is in the spreadsheet
 → NO AI enrichment, NO translation API, NO topic suggestion
 → Missing fields stay NULL

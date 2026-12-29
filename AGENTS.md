@@ -77,4 +77,4 @@ Stop reading once the relevant files, contracts, and validation path are known. 
 - Before committing, check staged changes and new files. Before pushing, check
   every outgoing commit. Run the project's secret scanner if available. If in
   doubt, stop the commit or push and report privately without quoting values.
-  Flag exposed credentials for immediate revocation and rotation.
+  Immediately flag any credential exposure for revocation and rotation.

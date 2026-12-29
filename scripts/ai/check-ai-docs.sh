@@ -23,8 +23,9 @@ line_count() {
 grep_active() {
   pattern="$1"
   shift
-  grep -RInE \
+  grep -rInE \
     --exclude-dir=.git \
+    --exclude-dir=.venv \
     --exclude-dir=node_modules \
     --exclude-dir=build \
     --exclude-dir=dist \
@@ -131,7 +132,7 @@ if [ -f docs/ai/ai-curation.md ] && [ -f docs/ai/ai-curation-workflow.md ]; then
   fi
 fi
 
-generated_refs="$(grep -RInE 'generated/request-routing\.md' AGENTS.md CLAUDE.md CODEX.md AMAZONQ.md README.md backend frontend docs/ai .amazonq .github scripts 2>/dev/null | grep -v '^scripts/ai/check-ai-docs\.sh:' || true)"
+generated_refs="$(grep_active 'generated/request-routing\.md' AGENTS.md CLAUDE.md CODEX.md AMAZONQ.md README.md backend frontend docs/ai .amazonq .github scripts)"
 bad_generated_refs="$(printf '%s\n' "$generated_refs" | grep -v 'compatibility pointer' || true)"
 if [ -n "$bad_generated_refs" ]; then
   printf '%s\n' "$bad_generated_refs" >&2
