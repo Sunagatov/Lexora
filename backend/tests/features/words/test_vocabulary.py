@@ -250,3 +250,35 @@ def test_complete_requires_readable_examples(db):
     word.example_items.append(WordExample(position=1, value="I run."))
     db.commit()
     assert get_all_words(db, completeness="complete") == [word]
+
+
+@pytest.mark.parametrize("resource", ["words", "topics", "topic_words"])
+def test_pages_beyond_the_library_return_empty_results_without_overflow(db, resource):
+    from app.features.words.ai_curation.service import list_topics_page
+    from app.features.words.ai_word_queries import load_topic_words
+
+    topic = Topic(name="Places", slug="places")
+    db.add(Word(term="park", topics=[topic]))
+    db.commit()
+    page = 10**18
+    if resource == "words":
+        assert get_all_words(db, page=page, page_size=200) == ([], 1)
+    elif resource == "topics":
+        result = list_topics_page(db, page=page, page_size=200)
+        assert result.items == []
+        assert result.pagination.total_items == 1
+    else:
+        assert load_topic_words(db, [topic.id], page=page, page_size=200) == (1, [])
+
+
+def test_curation_topic_count_matches_export_despite_stale_cross_library_link(db):
+    from app.features.words.ai_curation.service import list_topics_page
+    from app.features.words.ai_word_queries import load_topic_words
+
+    topic = Topic(name="Places", slug="places")
+    db.add_all([Word(term="park", topics=[topic]), Word(term="parque", language="es", topics=[topic])])
+    db.commit()
+    entry, = list_topics_page(db, page=1, page_size=50).items
+    total, words = load_topic_words(db, [topic.id], page=1, page_size=50)
+    assert entry.word_count == total == 1
+    assert [word.term for word in words] == ["park"]

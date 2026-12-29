@@ -37,7 +37,6 @@ from app.features.words.repository_queries import (
     count_stmt,
     has_any_topic,
     ordered_word_stmt,
-    paginate_stmt,
     with_word_details,
 )
 from app.features.words.schemas import WordCreate, WordUpdate
@@ -88,7 +87,10 @@ def get_all_words(
         cefr_levels=cefr_levels, topic_ids=topic_ids, favorites_only=favorites_only)
     if page is not None and page_size is not None:
         total = db.scalar(count_stmt(stmt)) or 0
-        stmt = paginate_stmt(ordered_word_stmt(stmt, sort, then_sort), page, page_size)
+        offset = (page - 1) * page_size
+        if offset >= total:
+            return [], total
+        stmt = ordered_word_stmt(stmt, sort, then_sort).offset(offset).limit(page_size)
         return list(db.scalars(stmt).all()), total
 
     return list(db.scalars(ordered_word_stmt(stmt, sort, then_sort)).all())

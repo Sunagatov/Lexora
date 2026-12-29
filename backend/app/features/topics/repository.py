@@ -145,7 +145,12 @@ def list_active_topics_page_rows(db, *, offset: int, page_size: int, word_cls, w
         )
         .select_from(Topic)
         .outerjoin(word_topics_table, word_topics_table.c.topic_id == Topic.id)
-        .outerjoin(word_cls, (word_cls.id == word_topics_table.c.word_id) & word_cls.deleted_at.is_(None))
+        .outerjoin(
+            word_cls,
+            (word_cls.id == word_topics_table.c.word_id)
+            & (word_cls.language == Topic.language)
+            & word_cls.deleted_at.is_(None),
+        )
         .where(Topic.deleted_at.is_(None))
         .group_by(Topic.id)
         .where(Topic.language == learning_language(db))

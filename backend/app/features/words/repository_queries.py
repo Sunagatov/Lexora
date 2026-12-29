@@ -161,7 +161,3 @@ def apply_completeness_filter(stmt, completeness: str, target: str = "ru"):
 
 def count_stmt(stmt):
     return select(func.count()).select_from(stmt.subquery())
-
-
-def paginate_stmt(stmt, page: int, page_size: int):
-    return stmt.offset((page - 1) * page_size).limit(page_size)

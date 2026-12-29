@@ -44,6 +44,9 @@ EXPORT_INSTRUCTIONS = [
 def list_topics_page(db, page: int, page_size: int) -> AiCurationTopicListResponse:
     total = count_active_topics(db)
     offset = (page - 1) * page_size
+    pagination = PaginationMeta.build(page=page, page_size=page_size, total_items=total)
+    if offset >= total:
+        return AiCurationTopicListResponse(items=[], pagination=pagination)
     rows = list_active_topics_page_rows(
         db,
         offset=offset,
@@ -53,7 +56,7 @@ def list_topics_page(db, page: int, page_size: int) -> AiCurationTopicListRespon
     )
     return AiCurationTopicListResponse(
         items=[_topic_summary_from_row(row) for row in rows],
-        pagination=PaginationMeta.build(page=page, page_size=page_size, total_items=total),
+        pagination=pagination,
     )
 
 

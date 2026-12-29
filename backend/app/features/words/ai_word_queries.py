@@ -32,6 +32,8 @@ def load_topic_words(
     words = _topic_words_stmt(db, subtree_topic_ids, needs_examples_only)
     total = db.scalar(words.with_only_columns(func.count(func.distinct(Word.id)))) or 0
     offset = (page - 1) * page_size
+    if offset >= total:
+        return total, []
     stmt = words.distinct().order_by(Word.term.asc(), Word.id.asc()).offset(offset).limit(page_size)
     return total, list(db.scalars(with_word_details(stmt)).all())
 
