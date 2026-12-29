@@ -5,7 +5,7 @@ import {useQuery, useMutation, useQueryClient} from '@tanstack/react-query'
 import {fetchWord, fetchWords, updateWord, deleteWord, enrichWord} from '@/features/words/api/wordsApi'
 import {fetchTopics} from '@/features/topics/api/topicsApi'
 import type {Word, EnrichResult} from '@/features/words/types/wordTypes'
-import {ApiError} from '@/shared/api/apiError'
+import {ApiError, SavedLibraryConflict} from '@/shared/api/apiError'
 import {queryKeys} from '@/app/queryKeys'
 import {type EditState, toEditState, buildChangedSavePayload} from '@/features/words/model/wordForm'
 import {buildWordLocationState, resolveWordContextTopic, topicContainsWordThroughSubtree} from '@/features/words/model/wordPageContext'
@@ -61,7 +61,7 @@ export function useWordPageState(options: UseWordPageStateOptions = {}) {
 
   const topicWordsQuery = useQuery({
     queryKey: topic ? queryKeys.topicWords(topic.id) : ['words', 'topic', 'missing'],
-    queryFn: () => fetchWords({topicId: topic!.id}),
+    queryFn: ({signal}) => fetchWords({topicId: topic!.id}, signal),
     enabled: isValidWordId && !!topic && !wordList,
   })
 
@@ -81,6 +81,10 @@ export function useWordPageState(options: UseWordPageStateOptions = {}) {
       setSaveError(null)
     },
     onError: (err: Error) => {
+      if (err instanceof SavedLibraryConflict) {
+        setSaveError(err.message)
+        return
+      }
       const msg = err instanceof ApiError && err.status === 409
         ? 'A word with this term already exists in your library.'
         : err instanceof ApiError && (err.status === 400 || err.status === 422)

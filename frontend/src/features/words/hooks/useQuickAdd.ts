@@ -2,7 +2,7 @@ import {useEffect, useMemo, useRef, useState} from 'react'
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query'
 import {createTopic, fetchTopics} from '@/features/topics/api/topicsApi'
 import {quickAddWord, enrichWord} from '@/features/words/api/wordsApi'
-import {ApiError} from '@/shared/api/apiError'
+import {ApiError, SavedLibraryConflict} from '@/shared/api/apiError'
 import type {Topic} from '@/features/topics/types/topicTypes'
 import type {EnrichResult} from '@/features/words/types/wordTypes'
 import {queryKeys} from '@/app/queryKeys'
@@ -113,6 +113,10 @@ export function useQuickAdd() {
       setTimeout(() => { setFeedback(null); focusTermInput() }, 1800)
     },
     onError: (err: Error, payload) => {
+      if (err instanceof SavedLibraryConflict) {
+        setFeedback({ok: false, msg: err.message})
+        return
+      }
       const msg = err instanceof ApiError && err.status === 409
         ? `"${payload.term}" already exists in your library`
         : err instanceof ApiError && err.status === 400 ? err.message : 'Failed to save. Try again.'

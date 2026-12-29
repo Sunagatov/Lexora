@@ -49,7 +49,7 @@ export function useStudyState() {
   // Fetch words scoped to the selected topic from the server.
   const wordsQuery = useQuery({
     queryKey: queryKeys.topicWords(topicState.selectedTopicId ?? 0),
-    queryFn: () => fetchWords({topicId: topicState.selectedTopicId!}),
+    queryFn: ({signal}) => fetchWords({topicId: topicState.selectedTopicId!}, signal),
     enabled: topicState.selectedTopicId !== null,
   })
 

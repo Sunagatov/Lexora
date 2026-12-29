@@ -48,3 +48,24 @@ it('holds the word write queue until verification finishes', async () => {
   await edit
   expect(request).toHaveBeenCalledTimes(3)
 })
+
+it.each([true, false])('checks a lost favorite response (%s) without repeating the PUT', async is_favorite => {
+  vi.mocked(request).mockRejectedValueOnce(new ApiError(504, 'lost response')).mockResolvedValueOnce({id: 1, is_favorite})
+  await expect(updateWord(1, {is_favorite})).resolves.toEqual({id: 1, is_favorite})
+  expect(vi.mocked(request).mock.calls.map(([, init]) => init?.method ?? 'GET')).toEqual(['PUT', 'GET'])
+  expect(vi.mocked(request).mock.calls[1][1]).toMatchObject({signal: expect.any(AbortSignal)})
+})
+
+it.each([{id: 1, is_favorite: false}, {id: 2, is_favorite: true}])('rejects a mismatched favorite readback', async saved => {
+  const original = new TypeError('offline')
+  vi.mocked(request).mockRejectedValueOnce(original).mockResolvedValueOnce(saved)
+  await expect(updateWord(1, {is_favorite: true})).rejects.toBe(original)
+  expect(request).toHaveBeenCalledTimes(2)
+})
+
+it('does not accept a matching favorite flag as proof that an entire edit was saved', async () => {
+  const error = new TypeError('lost response')
+  vi.mocked(request).mockRejectedValueOnce(error)
+  await expect(updateWord(1, {term: 'new term', is_favorite: true})).rejects.toBe(error)
+  expect(request).toHaveBeenCalledOnce()
+})

@@ -1,5 +1,5 @@
 import type {LocalRequestInit} from '@/shared/api/localRequestInit'
-import {ApiError} from '@/shared/api/apiError'
+import {ApiError, SavedLibraryConflict} from '@/shared/api/apiError'
 import {networkRequest, setRequestAdapter} from '@/shared/api/http'
 import {initializeMixProgress, readReplica, withOfflineLock, writeMixState, writeReplica, writeSyncState, writeWordState} from './storage'
 import {changeItem, changeWordBatch, remapId} from './changes'
@@ -12,7 +12,7 @@ import {changeLabel, chooseUploads, describeRejected, repairRejectedCreations, r
 import type {StudyQueue} from '@/features/smart-review/types/studyQueueTypes'
 import {CSRF_TOKEN_STORAGE_KEY} from '@/shared/auth/storage'
 import {hasOfflineAccess, rememberOfflineAccess, revokeOfflineAccess} from '@/shared/auth/offlineAccess'
-import {newMix, readMix, verifiedMixProgress} from './savedMix'
+import {resolveSavedMix, verifiedMixProgress} from './savedMix'
 import {clearRecallHistory, exportPendingRecallAttempts, pendingRecallCount, refreshOfflinePractice, refreshRecallSyncStatus, syncRecallAttempts} from '@/features/stats/model/recallHistory'
 import type {RecallAttempt} from '@/features/stats/model/recallHistory'
 import {isIOSApp} from '@/shared/platform'
@@ -84,27 +84,12 @@ function usesSavedReplica(route: string, method: string) {
   }
 }
 
-async function localRequest(replica: Replica, url: URL, method: string, init: RequestInit) {
+async function localRequest(replica: Replica, url: URL, method: string, init: LocalRequestInit) {
   const {pathname: route, searchParams: params} = url
   if (route === '/api/smart-review' || route.startsWith('/api/smart-review/')) {
-    const mixes = replica.mixes ??= replica.mix ? {en: replica.mix} : {}
-    const language = languagePreferences().language
-    const existing = mixes[language]
-    const refresh = (route.endsWith('/refresh') && method === 'POST') ||
-      (method === 'GET' && !!existing && Date.parse(existing.expires_at) <= Date.now())
-    const mix = !existing || refresh ? newMix(replica) : readMix(replica, existing)
     const match = route.match(mixCompletionPath)
-    if (match && method === 'POST') {
-      const item = mix.items.find(item => item.id === Number(match[1]))
-      if (!item) throw new ApiError(404, 'Practice item not found')
-      if (!item.is_completed) {
-        mix.completed_count++
-        item.is_completed = true
-        item.completed_at = new Date().toISOString()
-      }
-    }
-    if (!existing || refresh || method !== 'GET') {
-      mixes[language] = mix
+    const {mix, changed} = resolveSavedMix(replica, route.endsWith('/refresh'), match ? Number(match[1]) : undefined)
+    if (changed) {
       if (isIOSApp) {
         await writeMixState(replica)
         channel?.postMessage({resetLists: false})
@@ -115,7 +100,7 @@ async function localRequest(replica: Replica, url: URL, method: string, init: Re
   const body = typeof init.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : {}
   if (method === 'GET') {
     if (route === '/api/config/public') return replica.public_config ?? {trash_retention_days: 30}
-    if (route === '/api/words') return listWords(replica, params)
+    if (route === '/api/words') return listWords(replica, params, init.allWordPages)
     if (route === '/api/topics/sidebar-stats') return sidebarStats(replica)
     if (route === '/api/words/summary') return wordSummary(replica, params)
     const scope = scopedReplica(replica)
@@ -152,7 +137,7 @@ async function localRequest(replica: Replica, url: URL, method: string, init: Re
     const data = action === 'delete' && match[1] === 'topics' ? {delete_words: params.get('delete_words') === 'true'}
       : action === 'restore' && match[1] === 'topics' ? {restore_words: params.get('restore_words') === 'true'} : body
     const value = changeItem(replica, match[1] === 'words' ? 'word' : 'topic', action, Number(match[2] ?? -1), data,
-      {baseline: (init as LocalRequestInit).wordEditBaseline})
+      {baseline: init.wordEditBaseline})
     const ratingOnly = action === 'update' && match[1] === 'words' && Object.keys(data).every(key => ['knowledge_level', 'progress_source'].includes(key))
     const singleWord = ratingOnly || (action === 'update' && match[1] === 'words' && Object.keys(data).every(key => key === 'is_favorite'))
     await persist(replica, !ratingOnly, false, undefined, isIOSApp && singleWord ? value as OfflineWord : undefined)
@@ -165,6 +150,10 @@ const UNHANDLED = Symbol('unhandled')
 
 function retryOfflineStorage() {
   if (document.visibilityState !== 'hidden') void initializeOffline(refreshQueries)
+}
+
+function requireOfflineAccess() {
+  if (!hasOfflineAccess()) throw new ApiError(401, 'Sign in online to open your saved library.')
 }
 
 const deferredLogoutKey = 'lexora-offline-logout'
@@ -258,32 +247,40 @@ export function initializeOffline(onRefresh: (resetLists?: boolean) => void): Pr
         })
       }
       if (!status.saved || !path.startsWith('/api/')) return network(path, init)
-      if (!hasOfflineAccess()) throw new ApiError(401, 'Sign in online to open your saved library.')
+      requireOfflineAccess()
       const url = new URL(path, window.location.href)
       const method = init.method?.toUpperCase() ?? 'GET'
-      const context = {...languagePreferences()}
+      // A word write may already have waited behind another save.
+      const headers = new Headers(init.headers)
+      const language = headers.get('X-Lexora-Language') ?? languagePreferences().language
+      const translation = headers.get('X-Lexora-Translation-Language') ?? languagePreferences().translationLanguage
       const assertWriteContext = () => {
         const current = languagePreferences()
         if (!['GET', 'HEAD'].includes(method) &&
-          (current.language !== context.language || current.translationLanguage !== context.translationLanguage)) {
-          throw new ApiError(409, 'The library or translation language changed before this edit could be saved. Retry it in the original language.')
+          (current.language !== language || current.translationLanguage !== translation)) {
+          throw new SavedLibraryConflict('The library or translation language changed before this edit could be saved. Retry it in the original language.')
         }
       }
       if (status.restorePaused && !['GET', 'HEAD'].includes(method)) {
-        throw new ApiError(409, 'Resume the restored library before making changes.')
+        throw new SavedLibraryConflict('Resume the restored library before making changes.')
       }
       const result = usesSavedReplica(url.pathname, method) ? await withOfflineLock(async () => {
+        init.signal?.throwIfAborted()
         const replica = await readReplica()
+        init.signal?.throwIfAborted()
+        // The user may have signed out or removed the saved copy in another tab.
+        requireOfflineAccess()
+        if (!replica) throw new SavedLibraryConflict('The saved library was removed. Reload to continue online.')
         assertWriteContext()
-        if (replica?.restorePaused && method !== 'GET') throw new ApiError(409, 'Resume the restored library before making changes.')
-        return replica ? localRequest(replica, url, method, init) : UNHANDLED
+        if (replica.restorePaused && method !== 'GET') throw new SavedLibraryConflict('Resume the restored library before making changes.')
+        return localRequest(replica, url, method, init)
       }) : UNHANDLED
       if (result !== UNHANDLED) {
         if (init.method && navigator.onLine) void syncOffline()
         return result
       }
       if (!navigator.onLine || status.offline) throw new ApiError(503, 'This feature needs internet. Words, topics, search, practice and knowledge changes are available offline.')
-      if (status.pending && method !== 'GET') throw new ApiError(409, 'Sync your saved edits before using this online feature.')
+      if (status.pending && method !== 'GET') throw new SavedLibraryConflict('Sync your saved edits before using this online feature.')
       assertWriteContext()
       const value = await network(path, init)
       if (init.method && (path.startsWith('/api/words/import/') || path.startsWith('/api/trash/purge'))) await syncOffline(true)

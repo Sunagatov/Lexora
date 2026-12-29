@@ -5,6 +5,12 @@ export class ApiError extends Error {
   }
 }
 
+// Locally generated guidance is safe to show in the editor. A server 409
+// on the same endpoint instead means the word already exists.
+export class SavedLibraryConflict extends ApiError {
+  constructor(message: string) { super(409, message) }
+}
+
 export function isUncertainWriteError(error: unknown): boolean {
   return error instanceof TypeError
     || error instanceof DOMException && error.name === 'TimeoutError'

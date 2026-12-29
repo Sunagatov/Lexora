@@ -27,8 +27,11 @@ export function buildRequestHeaders(headersInit?: HeadersInit, body?: BodyInit |
   if (body && !(body instanceof FormData) && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json')
   }
-  const csrfToken = localStorage.getItem(CSRF_TOKEN_STORAGE_KEY)
-  if (csrfToken) headers.set('X-CSRF-Token', csrfToken)
+  // Native sign-out and queued writes can carry their own session token.
+  if (!headers.has('X-CSRF-Token')) {
+    const csrfToken = localStorage.getItem(CSRF_TOKEN_STORAGE_KEY)
+    if (csrfToken) headers.set('X-CSRF-Token', csrfToken)
+  }
   return headers
 }
 

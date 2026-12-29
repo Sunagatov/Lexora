@@ -6,7 +6,7 @@ import {useQuickAdd} from '@/features/words/hooks/useQuickAdd'
 import {queryKeys} from '@/app/queryKeys'
 import type {Topic} from '@/features/topics/types/topicTypes'
 import type {Word, EnrichResult} from '@/features/words/types/wordTypes'
-import {ApiError} from '@/shared/api/apiError'
+import {ApiError, SavedLibraryConflict} from '@/shared/api/apiError'
 import * as topicsApi from '@/features/topics/api/topicsApi'
 import * as wordsApi from '@/features/words/api/wordsApi'
 
@@ -423,13 +423,16 @@ describe('useQuickAdd cache invalidation', () => {
     expect(invalidateSpy).toHaveBeenCalledWith({queryKey: queryKeys.stats})
   })
 
-  it('reports duplicate quick-add failures as library-wide, matching the backend rule', async () => {
+  it.each([
+    [new ApiError(409, "Word 'run' already exists in the database"), '"run" already exists in your library'],
+    [new SavedLibraryConflict('Resume the restored library before making changes.'), 'Resume the restored library before making changes.'],
+  ])('distinguishes a duplicate from a saved-library conflict: %s', async (error, expected) => {
     const queryClient = new QueryClient({
       defaultOptions: {queries: {retry: false}, mutations: {retry: false}},
     })
 
     vi.mocked(topicsApi.fetchTopics).mockResolvedValue([makeTopic(1, 'Inbox'), makeTopic(2, 'Verbs')])
-    vi.mocked(wordsApi.quickAddWord).mockRejectedValue(new ApiError(409, "Word 'run' already exists in the database"))
+    vi.mocked(wordsApi.quickAddWord).mockRejectedValue(error)
 
     const {result} = renderHook(() => useQuickAdd(), {wrapper: wrapper(queryClient)})
 
@@ -454,7 +457,7 @@ describe('useQuickAdd cache invalidation', () => {
     })
 
     await waitFor(() => {
-      expect(result.current.feedback?.msg).toBe('"run" already exists in your library')
+      expect(result.current.feedback?.msg).toBe(expected)
     })
   })
 })

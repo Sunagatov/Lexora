@@ -6,7 +6,7 @@ import {useWordPageState} from '@/features/words/hooks/useWordPageState'
 import {queryKeys} from '@/app/queryKeys'
 import type {Topic} from '@/features/topics/types/topicTypes'
 import type {Word} from '@/features/words/types/wordTypes'
-import {ApiError} from '@/shared/api/apiError'
+import {ApiError, SavedLibraryConflict} from '@/shared/api/apiError'
 import * as wordsApi from '@/features/words/api/wordsApi'
 import * as topicsApi from '@/features/topics/api/topicsApi'
 
@@ -197,7 +197,10 @@ describe('useWordPageState cache invalidation', () => {
     expect(queryClient.getQueryState(queryKeys.word(10))?.isInvalidated).toBe(true)
   })
 
-  it('reports duplicate save failures as library-wide, matching the backend rule', async () => {
+  it.each([
+    [new ApiError(409, "Word 'carry' already exists in the database"), 'A word with this term already exists in your library.'],
+    [new SavedLibraryConflict('Resume the restored library before making changes.'), 'Resume the restored library before making changes.'],
+  ])('distinguishes a duplicate from a saved-library conflict: %s', async (error, expected) => {
     const queryClient = new QueryClient({
       defaultOptions: {
         queries: {retry: false},
@@ -205,9 +208,7 @@ describe('useWordPageState cache invalidation', () => {
       },
     })
 
-    vi.mocked(wordsApi.updateWord).mockRejectedValueOnce(
-      new ApiError(409, "Word 'carry' already exists in the database"),
-    )
+    vi.mocked(wordsApi.updateWord).mockRejectedValueOnce(error)
 
     renderHarness(queryClient, {
       pathname: '/words/10/edit',
@@ -226,7 +227,7 @@ describe('useWordPageState cache invalidation', () => {
     })
 
     await waitFor(() => {
-      expect(screen.getByTestId('save-error').textContent).toBe('A word with this term already exists in your library.')
+      expect(screen.getByTestId('save-error').textContent).toBe(expected)
     })
   })
 })

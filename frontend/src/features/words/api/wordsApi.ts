@@ -12,20 +12,28 @@ function translationPayload<T extends object>(payload: T) {
   return ['translation_entries', 'definition', 'notes'].some(key => key in payload) ? {...payload, translation_language: languagePreferences().translationLanguage} : payload
 }
 
-export const fetchWords = async (params: {topicId?: number; search?: string} = {}) => {
-  const q = new URLSearchParams()
-  if (params.topicId) q.set('topic_id', String(params.topicId))
-  if (params.search?.trim()) q.set('search', params.search.trim())
-  q.set('page_size', '100')
-  const qs = q.toString()
-  const res = await request<WordListResponse>(`/api/words?${qs}`)
-  const words = [...res.words]
-  for (let page = 2; page <= res.total_pages; page++) {
-    q.set('page', String(page))
-    const next = await request<WordListResponse>(`/api/words?${q.toString()}`)
-    words.push(...next.words)
+export async function fetchWords(params: Pick<WordListParams, 'topicId' | 'search'> = {}, signal?: AbortSignal) {
+  const words: Word[] = []
+  const ids = new Set<number>()
+  const init: LocalRequestInit = {signal, allWordPages: true}
+  let expected: number | undefined
+  for (let page = 1; ; page++) {
+    signal?.throwIfAborted()
+    const result = await fetchWordList({...params, page, pageSize: 200}, init)
+    expected ??= result.total
+    for (const word of result.words) {
+      ids.add(word.id)
+      words.push(word)
+    }
+    // Insertions and removals can shift page boundaries between reads.
+    // Fail the query so React Query can retry the entire topic.
+    const last = page >= result.total_pages
+    if (result.page !== page || ids.size !== words.length || expected !== result.total
+        || (last ? words.length !== expected : !result.words.length || words.length >= expected)) {
+      throw new Error('Topic contents changed while loading. Please retry.')
+    }
+    if (last) return words
   }
-  return words
 }
 
 export const fetchWord                = (id: number)                                                    => request<Word>(`/api/words/${id}`)
@@ -40,15 +48,18 @@ export const updateWord = (id: number,
   return enqueueWordWrite(id, async () => {
     try { return await request<Word>(`/api/words/${id}`, init) }
     catch (error) {
-      // The server may have committed before the mobile connection dropped.
-      // Verify a rating instead of replaying it and recording another review.
+      // A lost response can follow a committed save. Check only single-field
+      // changes, and keep later writes queued until verification finishes.
+      const keys = Object.keys(payload)
       const ratingOnly = payload.knowledge_level != null
-        && Object.keys(payload).every(key => key === 'knowledge_level' || key === 'progress_source')
-      if (ratingOnly && isUncertainWriteError(error)) {
+        && keys.every(key => key === 'knowledge_level' || key === 'progress_source')
+      const favoriteOnly = typeof payload.is_favorite === 'boolean' && keys.length === 1
+      if (isUncertainWriteError(error) && (ratingOnly || favoriteOnly)) {
+        const field = ratingOnly ? 'knowledge_level' : 'is_favorite'
         try {
-          const saved = await request<Word>(`/api/words/${id}`, {headers})
-          if (saved.knowledge_level === payload.knowledge_level) return saved
-        } catch { /* Preserve the original write error when verification also fails. */ }
+          const saved = await request<Word>(`/api/words/${id}`, {headers, signal: AbortSignal.timeout(10_000)})
+          if (saved.id === id && saved[field] === payload[field]) return saved
+        } catch { /* Keep the original error if verification also fails. */ }
       }
       throw error
     }
@@ -150,7 +161,7 @@ export const fetchWordKnowledgeSummary = (params: WordSummaryParams = {}) => {
   return request<WordKnowledgeSummary>(`/api/words/summary${qs ? `?${qs}` : ''}`)
 }
 
-export const fetchWordList = (params: WordListParams = {}): Promise<WordListResponse> => {
+export const fetchWordList = (params: WordListParams = {}, init?: LocalRequestInit): Promise<WordListResponse> => {
   const q = new URLSearchParams()
   appendWordFilters(q, params)
   if (params.page) q.set('page', String(params.page))
@@ -159,7 +170,7 @@ export const fetchWordList = (params: WordListParams = {}): Promise<WordListResp
   if (params.thenSort !== undefined) q.set('then_sort', params.thenSort ?? 'none')
   if (params.includeSequence) q.set('include_sequence', 'true')
   const qs = q.toString()
-  return request<WordListResponse>(`/api/words${qs ? `?${qs}` : ''}`)
+  return request<WordListResponse>(`/api/words${qs ? `?${qs}` : ''}`, init)
 }
 
 export const batchUpdateWords = (payload: {

@@ -55,3 +55,13 @@ it('does not start an iOS request if it is already aborted', async () => {
   await expect(networkRequest('/api/offline/changes', {signal: controller.signal})).rejects.toBe(controller.signal.reason)
   expect(fetch).not.toHaveBeenCalled()
 })
+
+it('preserves the explicit CSRF token from a fresh session over stale shared storage', async () => {
+  const {CSRF_TOKEN_STORAGE_KEY} = await import('../auth/storage')
+  const {buildRequestHeaders} = await import('./http')
+  localStorage.setItem(CSRF_TOKEN_STORAGE_KEY, 'test-old')
+  try {
+    expect(buildRequestHeaders({'x-csrf-token': 'test-fresh'}).get('X-CSRF-Token')).toBe('test-fresh')
+    expect(buildRequestHeaders().get('X-CSRF-Token')).toBe('test-old')
+  } finally { localStorage.removeItem(CSRF_TOKEN_STORAGE_KEY) }
+})

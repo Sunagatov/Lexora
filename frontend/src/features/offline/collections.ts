@@ -77,8 +77,9 @@ export function wordSummary(replica: Replica, params: URLSearchParams) {
   return {total: words.length, scope_total: words.length, level_counts}
 }
 
-export function listWords(replica: Replica, params: URLSearchParams) {
+export function listWords(replica: Replica, params: URLSearchParams, allPages = false) {
   const words = matchingWords(replica, params)
+  if (allPages) return {words, total: words.length, page: 1, page_size: words.length, total_pages: words.length ? 1 : 0}
   const page = Math.max(1, Number(params.get('page')) || 1)
   const pageSize = Math.min(200, Math.max(1, Number(params.get('page_size')) || 50))
   return {words: words.slice((page - 1) * pageSize, page * pageSize), total: words.length, page, page_size: pageSize,

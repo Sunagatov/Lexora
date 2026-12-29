@@ -1,3 +1,4 @@
+import {ApiError} from '@/shared/api/apiError'
 import {languagePreferences} from '@/features/languages/api'
 import {preferencesSnapshot} from '@/features/preferences/api'
 import {selectWordMix} from '@/features/smart-review/model/selectWordMix'
@@ -5,7 +6,7 @@ import type {StudyQueue} from '@/features/smart-review/types/studyQueueTypes'
 import {activeTopicIds, inLanguage, visibleWord} from './collections'
 import type {Replica} from './types'
 
-export function newMix(replica: Replica): StudyQueue {
+function newMix(replica: Replica): StudyQueue {
   replica.mixReviewedAt ??= {}
   for (const mix of [...Object.values(replica.mixes ?? {}), ...(replica.mix ? [replica.mix] : [])]) {
     for (const item of mix.items) {
@@ -21,7 +22,7 @@ export function newMix(replica: Replica): StudyQueue {
     items: words.map((word, position) => ({id: replica.nextId--, word_id: word.id, position, word: visibleWord(replica, word, topicIds), is_completed: false, completed_at: null}))}
 }
 
-export function readMix(replica: Replica, mix: StudyQueue, language: string = languagePreferences().language): StudyQueue {
+function readMix(replica: Replica, mix: StudyQueue, language: string = languagePreferences().language): StudyQueue {
   const ids = new Set(mix.items.map(item => item.word_id))
   const words = new Map(replica.words
     .filter(word => ids.has(word.id) && !word.deleted_at && word.is_active && (word.language ?? 'en') === language)
@@ -32,6 +33,29 @@ export function readMix(replica: Replica, mix: StudyQueue, language: string = la
     return word ? [{...item, word: visibleWord(replica, word, topicIds)}] : []
   })
   return {...mix, items, total_count: items.length, completed_count: items.filter(item => item.is_completed).length}
+}
+
+export function resolveSavedMix(replica: Replica, refresh: boolean, completionId?: number) {
+  const language = languagePreferences().language
+  const mixes = replica.mixes ??= replica.mix ? {en: replica.mix} : {}
+  const current = mixes[language]
+  const usable = current?.is_active && Date.parse(current.expires_at) > Date.now()
+  if (completionId !== undefined && !usable) throw new ApiError(404, 'Queue not found or inactive')
+
+  const mix = usable && !refresh ? readMix(replica, current) : newMix(replica)
+  let changed = mix.id !== current?.id
+  if (completionId !== undefined) {
+    const item = mix.items.find(item => item.id === completionId)
+    if (!item) throw new ApiError(404, 'Practice item not found')
+    if (!item.is_completed) {
+      mix.completed_count++
+      item.is_completed = true
+      item.completed_at = new Date().toISOString()
+      changed = true
+    }
+  }
+  if (changed) mixes[language] = mix
+  return {mix, changed}
 }
 
 // Older backups have no catalogue identity. Keep progress only for verified

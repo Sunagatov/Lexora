@@ -946,3 +946,76 @@ it('keeps a failed deferred logout for retry without starting a new session', as
   expect(fake.network.mock.calls.map(([path]) => path)).toEqual(['/auth/logout'])
   expect(localStorage.getItem('lexora-offline-logout')).toBe('1')
 })
+
+it.each(['read', 'write'])('rechecks offline access when a %s reaches the front of the storage queue', async action => {
+  const {request} = await setup()
+  const before = structuredClone(fake.replica)
+  let release!: () => void
+  fake.lock = new Promise<void>(resolve => { release = resolve })
+  const pending = action === 'write'
+    ? request('/api/topics', {method: 'POST', body: JSON.stringify({name: 'After sign-out'})})
+    : request('/api/words')
+  localStorage.removeItem('lexora-offline-access')
+  release()
+  await expect(pending).rejects.toMatchObject({status: 401})
+  expect(fake.replica).toEqual(before)
+  expect(fake.network).not.toHaveBeenCalled()
+})
+
+it('does not send a queued local edit to the server after the saved copy is removed', async () => {
+  const {request} = await setup(true)
+  let release!: () => void
+  fake.lock = new Promise<void>(resolve => { release = resolve })
+  const pending = request('/api/topics', {method: 'POST', body: JSON.stringify({name: 'Removed copy'})})
+  fake.replica = undefined
+  release()
+  await expect(pending).rejects.toMatchObject({status: 409})
+  expect(fake.network).not.toHaveBeenCalled()
+})
+
+it.each(['expired', 'inactive', 'invalid deadline'])('rejects completion of an %s offline mix and renews on read', async state => {
+  const {request} = await setup()
+  const mix = await request('/api/smart-review') as StudyQueue
+  const saved = fake.replica!.mixes!.en
+  if (state === 'inactive') saved.is_active = false
+  else saved.expires_at = state === 'expired' ? '2000-01-01T00:00:00Z' : 'not-a-date'
+  const before = structuredClone(fake.replica)
+  await expect(request(`/api/smart-review/items/${mix.items[0].id}/complete?compact=true`, {method: 'POST'}))
+    .rejects.toMatchObject({status: 404})
+  expect(fake.replica).toEqual(before)
+  const fresh = await request('/api/smart-review') as StudyQueue
+  expect(fresh.id).not.toBe(mix.id)
+  expect(fresh.completed_count).toBe(0)
+})
+
+it('does not save a delayed edit in the wrong translation context', async () => {
+  const {request} = await setup()
+  const before = structuredClone(fake.replica)
+  const pending = request('/api/words/-2', {
+    method: 'PUT', headers: {'X-Lexora-Language': 'en', 'X-Lexora-Translation-Language': 'en'},
+    body: JSON.stringify({definition: 'New definition', translation_language: 'en'}),
+  })
+  await expect(pending).rejects.toMatchObject({status: 409})
+  expect(fake.replica).toEqual(before)
+})
+
+it('does not persist or count a duplicate practice acknowledgement twice', async () => {
+  const {request} = await setup()
+  const mix = await request('/api/smart-review') as StudyQueue
+  const complete = () => request(`/api/smart-review/items/${mix.items[0].id}/complete`, {method: 'POST'})
+  const first = await complete()
+  fake.write.mockClear()
+  expect(await complete()).toEqual(first)
+  expect(fake.write).not.toHaveBeenCalled()
+})
+
+it('returns a whole offline topic from a single saved snapshot without changing normal pagination', async () => {
+  const {request} = await setup()
+  const word = fake.replica!.words[0]
+  fake.replica!.words = Array.from({length: 412}, (_, id) => ({...word, id: id + 1, term: 'entry ' + id}))
+  const url = '/api/words?topic_id=-1&page_size=200'
+  const complete = await request(url, {allWordPages: true} as RequestInit) as {words: unknown[]}
+  expect(complete.words).toHaveLength(412)
+  expect(complete).toMatchObject({total: 412, total_pages: 1})
+  expect((await request(url) as {words: unknown[]}).words).toHaveLength(200)
+})
