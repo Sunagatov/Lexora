@@ -113,6 +113,9 @@ submissions. Knowledge pickers render outside list containers so sticky controls
 cannot cover their options; positioning stays within the viewport.
 The word actions popup uses a top-right X to close, including its Trash
 confirmation step; dismissal stays disabled while a deletion is pending.
+Delete and restore confirmations use a native modal dialog. Escape or Cancel
+dismisses it without changing data. While a Trash action is pending, the page
+disables competing restores and purges.
 Word details, Trash, and Daily Word Mix distinguish request failures from missing or empty data
 and offer Retry. Review completion can be retried without saving the word level
 again, and late completion responses cannot replace a newer mix or reduce progress.

@@ -117,6 +117,19 @@ describe('TrashPage cache invalidation', () => {
     expect(screen.getByRole('button', {name: 'Cancel'})).toBeTruthy()
   })
 
+  it('prevents emptying Trash or starting another restore while saving a restore', async () => {
+    const client = new QueryClient()
+    vi.mocked(wordsApi.fetchTrashWords).mockResolvedValue([makeWord(1, 'run')])
+    vi.mocked(topicsApi.fetchTrashTopics).mockResolvedValue([makeTopic(2, 'Alpha')])
+    vi.mocked(wordsApi.restoreWord).mockImplementationOnce(() => new Promise(() => {}))
+    renderTrash(client)
+    const [topic, word] = await screen.findAllByRole('button', {name: 'Restore'})
+    fireEvent.click(word)
+    await waitFor(() => expect(word.hasAttribute('disabled')).toBe(true))
+    expect(topic.hasAttribute('disabled')).toBe(true)
+    expect(screen.getByRole('button', {name: 'Empty Trash'}).hasAttribute('disabled')).toBe(true)
+  })
+
   it('invalidates the dependent caches after restoring a word', async () => {
     const queryClient = new QueryClient({
       defaultOptions: {queries: {retry: false}, mutations: {retry: false}},

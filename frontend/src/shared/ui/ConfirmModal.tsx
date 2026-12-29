@@ -1,4 +1,4 @@
-import {useEffect} from 'react'
+import {useId, useLayoutEffect, useRef} from 'react'
 import {createPortal} from 'react-dom'
 import {Button} from '@/shared/components/Button'
 
@@ -29,21 +29,38 @@ export function ConfirmModal({
 }: Props) {
   const handleClose = onClose ?? onCancel
 
-  useEffect(() => {
-    function onKey(e: KeyboardEvent) {
-      if (e.key === 'Escape' && !pending) handleClose()
-    }
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
-  }, [handleClose, pending])
+  const ref = useRef<HTMLDialogElement>(null)
+  const heading = useId()
+  const description = useId()
+
+  useLayoutEffect(() => {
+    const dialog = ref.current!
+    dialog.showModal()
+    return () => dialog.close()
+  }, [])
 
   return createPortal(
-    <div className="modal-overlay" onClick={() => { if (!pending) handleClose() }}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
-        <h2 className="modal-title">{title}</h2>
-        <p className="modal-message">{message}</p>
-        {error && <p className="login-error" style={{textAlign: 'left'}}>{error}</p>}
+    <dialog
+      ref={ref}
+      className="modal-overlay"
+      aria-labelledby={heading}
+      aria-describedby={description}
+      onCancel={event => {
+        event.preventDefault()
+        if (!pending) handleClose()
+      }}
+      onClick={event => {
+        if (!pending && event.target === event.currentTarget) handleClose()
+      }}
+    >
+      <div className="modal">
+        <h2 id={heading} className="modal-title">{title}</h2>
+        <p id={description} className="modal-message">{message}</p>
+        {error && <p role="alert" className="login-error" style={{textAlign: 'left'}}>{error}</p>}
         <div className="modal-actions">
+          {onClose && <Button type="button" variant="tertiary" size="sm" onClick={onClose} disabled={pending}>
+            Cancel
+          </Button>}
           <Button type="button" variant="secondary" size="sm" onClick={onCancel} disabled={pending}>
             {cancelLabel}
           </Button>
@@ -58,7 +75,7 @@ export function ConfirmModal({
           </Button>
         </div>
       </div>
-    </div>,
+    </dialog>,
     document.body,
   )
 }

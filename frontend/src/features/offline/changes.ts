@@ -1,8 +1,8 @@
 import {languagePreferences} from '@/features/languages/api'
-import {inLanguage} from './collections'
+import {activeTopicIds, inLanguage} from './collections'
 import {applyTopicDelta} from './queuedChanges'
 import {ApiError} from '@/shared/api/apiError'
-import type {Change, OfflineWord, Replica} from './types'
+import type {Change, OfflineTopic, OfflineWord, Replica} from './types'
 
 const fail = (message: string): never => { throw new ApiError(400, message) }
 const slugify = (name: string) => name.normalize('NFKD').replace(/\p{M}/gu, '').replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').toLowerCase().slice(0, 200)
@@ -58,6 +58,32 @@ export function changeWordBatch(replica: Replica, body: Record<string, unknown>)
   return {updated, topicsChanged}
 }
 
+function applyTopicLifecycle(replica: Replica, topic: OfflineTopic, change: Change, now: string) {
+  const {id} = topic
+  const linked = replica.words.filter(word => inLanguage(word) && word.topic_ids.includes(id))
+  change.affected_words = structuredClone(linked)
+  if (change.action === 'delete') {
+    if (replica.topics.some(t => t.parent_topic_id === id && !t.deleted_at && inLanguage(t))) fail('Move or delete subtopics first.')
+    topic.deleted_at = now
+    const remaining = activeTopicIds(replica)
+    for (const word of linked) {
+      if (word.deleted_at || (!change.data.delete_words && word.topic_ids.some(topicId => remaining.has(topicId)))) continue
+      word.deleted_at = now
+      word.deleted_via_topic_id = id
+    }
+    return
+  }
+
+  topic.deleted_at = null
+  if (!change.data.restore_words) return
+  for (const word of linked) {
+    if (!word.deleted_at || word.deleted_via_topic_id !== id) continue
+    checkWord(replica, word)
+    word.deleted_at = null
+    word.deleted_via_topic_id = null
+  }
+}
+
 export function changeItem(replica: Replica, entity: Change['entity'], action: Change['action'], id: number,
   data: Record<string, unknown> = {}, options: {baseline?: Record<string, unknown>; topicDelta?: Change['topicDelta']} = {}): unknown {
   data = structuredClone(data)
@@ -79,10 +105,14 @@ export function changeItem(replica: Replica, entity: Change['entity'], action: C
   const aliases = entity === 'word' ? replica.wordAliases : replica.topicAliases
   id = aliases?.[id] ?? id
   const current = collection.find(item => item.id === id && inLanguage(item))
-  if (entity === 'word' && current) (current as OfflineWord).transliteration ??= null
   if (action === 'create') data.language = languagePreferences().language
   if (data.language && data.language !== languagePreferences().language) fail('Language must match the current library.')
   if (action !== 'create' && !current) throw new ApiError(404, 'Item not found in the offline copy.')
+  if (current) {
+    if (action === 'restore' && !current.deleted_at) fail('This item is already restored.')
+    if (action !== 'restore' && current.deleted_at) fail('This item is in Trash. Restore it before making changes.')
+    if (entity === 'word') (current as OfflineWord).transliteration ??= null
+  }
   const before = structuredClone(current ?? {}) as Record<string, unknown>
   const wordBeingEdited = entity === 'word' && action === 'update' ? current as OfflineWord : undefined
   let topicDelta = options.topicDelta
@@ -147,7 +177,7 @@ export function changeItem(replica: Replica, entity: Change['entity'], action: C
         word.deleted_at = now
         word.deleted_via_topic_id = null
       } else {
-        if (!word.topic_ids.some(topicId => replica.topics.some(t => t.id === topicId && !t.deleted_at))) fail('Restore a topic before restoring this word.')
+        if (!word.topic_ids.some(topicId => replica.topics.some(t => t.id === topicId && !t.deleted_at && inLanguage(t)))) fail('Restore a topic before restoring this word.')
         checkWord(replica, word)
         const deleteIndex = replica.changes.reduce((last, edit, index) =>
           edit.entity === 'word' && edit.entity_id === id ? index : last, -1)
@@ -209,22 +239,7 @@ export function changeItem(replica: Replica, entity: Change['entity'], action: C
     }
     if (!topic) throw new Error('Topic not found')
     if (action === 'delete' || action === 'restore') {
-      change.affected_words = structuredClone(replica.words.filter(w => w.topic_ids.includes(id)))
-      if (action === 'delete') {
-        if (replica.topics.some(t => t.parent_topic_id === id && !t.deleted_at)) fail('Move or delete subtopics first.')
-        topic.deleted_at = now
-        replica.words.filter(w => w.topic_ids.includes(id) && !w.deleted_at).forEach(w => {
-          const hasOtherTopic = w.topic_ids.some(other => replica.topics.some(t => t.id === other && !t.deleted_at))
-          if (data.delete_words || !hasOtherTopic) { w.deleted_at = now; w.deleted_via_topic_id = id }
-        })
-      } else {
-        topic.deleted_at = null
-        if (data.restore_words) replica.words.filter(w => w.deleted_via_topic_id === id && w.deleted_at).forEach(w => {
-          checkWord(replica, w)
-          w.deleted_at = null
-          w.deleted_via_topic_id = null
-        })
-      }
+      applyTopicLifecycle(replica, topic, change, now)
     }
   }
   replica.changes.push(change)

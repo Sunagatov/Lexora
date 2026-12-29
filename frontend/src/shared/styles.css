@@ -3,14 +3,23 @@
   position: fixed;
   inset: 0;
   background: rgba(15, 23, 42, 0.38);
-  z-index: 200;
-  display: flex;
+  border: 0;
+  margin: 0;
+  width: 100%;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  box-sizing: border-box;
+  color: var(--text);
   align-items: center;
   justify-content: center;
   padding: 20px;
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
 }
+
+.modal-overlay[open] { display: flex; }
+.modal-overlay::backdrop { background: transparent; }
 
 .modal {
   background: rgba(255, 255, 255, 0.94);

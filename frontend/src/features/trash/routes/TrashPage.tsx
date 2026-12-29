@@ -28,6 +28,8 @@ export function TrashPage({embedded = false}: {embedded?: boolean}) {
     daysLeft,
   } = useTrashPageState()
 
+  const busy = restoreWordMutation.isPending || restoreTopicMutation.isPending || purgeMutation.isPending
+
   function speak(id: number, term: string) {
     window.speechSynthesis.cancel()
     const u = new SpeechSynthesisUtterance(term)
@@ -50,7 +52,7 @@ export function TrashPage({embedded = false}: {embedded?: boolean}) {
             Back
           </button>}
           {(words.length > 0 || topics.length > 0) && (
-            <button type="button" className="trash-purge-btn" disabled={isLoading || loadError} onClick={() => setConfirmPurge(true)}>
+            <button type="button" className="trash-purge-btn" disabled={isLoading || loadError || busy} onClick={() => setConfirmPurge(true)}>
               Empty Trash
             </button>
           )}
@@ -77,7 +79,7 @@ export function TrashPage({embedded = false}: {embedded?: boolean}) {
                   type="button"
                   className="trash-restore-btn"
                   onClick={() => openRestoreTopic(topic.id)}
-                  disabled={restoreTopicMutation.isPending}
+                  disabled={busy}
                 >
                   Restore
                 </button>
@@ -115,7 +117,7 @@ export function TrashPage({embedded = false}: {embedded?: boolean}) {
                   type="button"
                   className="trash-restore-btn"
                   onClick={() => restoreSingleWord(word.id)}
-                  disabled={restoreWordMutation.isPending}
+                  disabled={busy}
                 >
                   Restore
                 </button>
@@ -136,7 +138,7 @@ export function TrashPage({embedded = false}: {embedded?: boolean}) {
           danger
           pending={purgeMutation.isPending}
           onConfirm={() => purgeMutation.mutate()}
-          onCancel={() => setConfirmPurge(false)}
+          onCancel={() => { purgeMutation.reset(); setConfirmPurge(false) }}
         />
       )}
 

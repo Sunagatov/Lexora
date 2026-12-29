@@ -218,3 +218,28 @@ it('allows a topic-only move of an existing homograph without creating a new ide
   expect(replica.words[0].topic_ids).toEqual([-3])
   expect(replica.words[1].topic_ids).toEqual([-1])
 })
+
+it.each(['topic', 'word'] as const)('rejects stale %s actions without extending or undoing a deletion', entity => {
+  const replica = setup()
+  const id = entity === 'word' ? -2 : -1
+  expect(() => changeItem(replica, entity, 'restore', id)).toThrow(/already restored/i)
+  changeItem(replica, entity, 'delete', id)
+  const before = structuredClone(replica)
+  expect(() => changeItem(replica, entity, 'delete', id)).toThrow(/in Trash/i)
+  expect(() => changeItem(replica, entity, 'update', id, {is_active: true})).toThrow(/in Trash/i)
+  expect(replica).toEqual(before)
+})
+
+it('keeps stale cross-library links out of topic changes and their sync payload', () => {
+  const replica = setup()
+  const foreign = {...replica.words[0], language: 'es' as const, id: 5, term: 'paciente'}
+  replica.words.push(foreign)
+  changeItem(replica, 'topic', 'delete', -1, {delete_words: true})
+  expect(foreign.deleted_at).toBeNull()
+  expect(replica.changes[replica.changes.length - 1].affected_words.map(w => w.id)).toEqual([-2])
+  foreign.deleted_at = '2026-01-01T00:00:00Z'
+  foreign.deleted_via_topic_id = -1
+  changeItem(replica, 'topic', 'restore', -1, {restore_words: true})
+  expect(foreign.deleted_at).toBeTruthy()
+  expect(replica.words[0].deleted_at).toBeNull()
+})

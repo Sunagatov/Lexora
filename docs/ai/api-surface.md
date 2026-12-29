@@ -273,9 +273,20 @@ Obvious errors from router code include `400` for invalid topic data, `404` for 
 
 Topic writes and Trash purges acquire the shared word writer lock before the
 language lock. Lifecycle decisions reload current names, parents and word/topic
-relationships under these locks; a stale request cannot trash a word newly linked
-elsewhere or restore a word/child topic under a deleted parent. A purge selects
-its deletion candidates after pending restores finish. Name uniqueness and exact-name import resolution use Unicode case folding
+relationships under these locks. An update or deletion requires a topic outside
+Trash. Restore requires one still in Trash. If a concurrent operation changed
+that state, the topic route returns 404 without applying the second request's
+word options. A newly shared word survives removal of its original topic
+unless the user chose to delete shared words. Restore requires an undeleted
+parent for a child topic and an undeleted topic for a word. A purge selects
+candidates after pending restores finish.
+
+Only links in the same learning library count toward word membership, topic
+deletion and restoration, including offline sync. Replaying an accepted offline
+operation ID returns its receipt. A new restore against an already active item
+returns 409 during sync.
+
+Name uniqueness and exact-name import resolution use Unicode case folding
 (for example, `Straße` and `STRASSE` conflict).
 
 ## Words
