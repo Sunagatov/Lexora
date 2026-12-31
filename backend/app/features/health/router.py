@@ -8,6 +8,7 @@ from sqlalchemy.pool import NullPool
 
 from app.shared import db as database
 from app.shared.config import settings
+from app.shared.logging_utils import database_error_fields
 
 router = APIRouter(tags=["health"])
 logger = logging.getLogger(__name__)
@@ -37,7 +38,7 @@ def readiness() -> dict[str, str] | JSONResponse:
         with probe.connect() as connection:
             connection.execute(text("SELECT id FROM words LIMIT 1")).first()
     except SQLAlchemyError as exc:
-        logger.warning("readiness_failed", extra={"event": "readiness_failed", "reason": type(exc).__name__})
+        logger.warning("readiness_failed", extra={"event": "readiness_failed", **database_error_fields(exc)})
         return JSONResponse(status_code=503, content={"status": "unavailable"})
     finally:
         probe.dispose()

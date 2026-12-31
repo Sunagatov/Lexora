@@ -326,3 +326,24 @@ def test_concurrent_attempts_cannot_exceed_atomic_limit(tmp_path, monkeypatch):
             assert db.get(LoginAttemptBucket, "owner").attempts == 8
     finally:
         engine.dispose()
+
+
+def test_authenticated_feature_database_failure_is_not_a_login_failure(auth_app, caplog):
+    from sqlalchemy.exc import ProgrammingError
+
+    @auth_app.get("/broken", dependencies=[Depends(verify_session)])
+    def broken():
+        source = Exception("private driver error")
+        source.sqlstate = "42P01"
+        raise ProgrammingError("private SQL", {"key": "private parameter"}, source)
+
+    client = browser(auth_app)
+    sign_in(client)
+    with caplog.at_level("WARNING"):
+        response = client.get("/broken")
+    assert response.status_code == 503
+    assert response.json() == {"detail": "Database service is unavailable"}
+    assert "private" not in caplog.text + response.text
+    record = next(r for r in caplog.records if getattr(r, "event", None) == "database_request_failed")
+    assert record.sqlstate == "42P01" and record.reason == "ProgrammingError"
+    assert client.get("/auth/session").status_code == 200

@@ -1,4 +1,5 @@
 import hmac
+import logging
 from collections.abc import Generator
 from typing import Annotated
 
@@ -17,7 +18,9 @@ from app.shared.auth import (
 )
 from app.shared.config import settings
 from app.shared.db import SessionLocal, ensure_database_schema
-from app.shared.logging_utils import bind_request_context
+from app.shared.logging_utils import bind_request_context, database_error_fields
+
+logger = logging.getLogger(__name__)
 
 
 def get_db(request: Request = None) -> Generator[Session, None, None]:
@@ -37,7 +40,7 @@ def get_db(request: Request = None) -> Generator[Session, None, None]:
 Database = Annotated[Session, Depends(get_db)]
 
 
-def get_auth_db() -> Generator[Session, None, None]:
+def get_auth_db(request: Request) -> Generator[Session, None, None]:
     # Auth does not configure a learning language or touch vocabulary tables.
     from app.shared import db
 
@@ -45,9 +48,15 @@ def get_auth_db() -> Generator[Session, None, None]:
     with db.SessionLocal() as session:
         try:
             yield session
-        except SQLAlchemyError:
+        except SQLAlchemyError as exc:
+            # FastAPI also propagates exceptions from protected handlers through yield.
+            # A verified session can outlive a failed vocabulary query.
             session.rollback()
-            raise HTTPException(status_code=503, detail="Sign-in service is unavailable") from None
+            auth_failure = not getattr(request.state, "subject", None) or request.url.path.startswith("/auth/")
+            event = "auth_database_failed" if auth_failure else "database_request_failed"
+            logger.error(event, extra={"event": event, **database_error_fields(exc)})
+            detail = "Sign-in service is unavailable" if auth_failure else "Database service is unavailable"
+            raise HTTPException(status_code=503, detail=detail) from None
 
 
 def verify_session(

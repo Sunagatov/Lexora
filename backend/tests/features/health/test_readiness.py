@@ -24,9 +24,11 @@ def test_readiness_checks_vocabulary_without_writes(monkeypatch, tmp_path):
     engine.dispose()
 
 
-def test_readiness_bounds_postgres_and_hides_database_errors(monkeypatch):
+def test_readiness_bounds_postgres_and_hides_database_errors(monkeypatch, caplog):
     probe = MagicMock()
-    probe.connect.side_effect = OperationalError("secret-url", {}, Exception("private"))
+    source = Exception("private")
+    source.sqlstate = "private input"
+    probe.connect.side_effect = OperationalError("secret-url", {}, source)
     factory = MagicMock(return_value=probe)
     monkeypatch.setattr(router, "create_engine", factory)
     monkeypatch.setattr(router.database, "engine", MagicMock(dialect=MagicMock(name="postgresql")))
@@ -34,6 +36,9 @@ def test_readiness_bounds_postgres_and_hides_database_errors(monkeypatch):
     response = router.readiness()
     assert response.status_code == 503
     assert b"private" not in response.body and b"secret-url" not in response.body
+    assert "private" not in caplog.text and "secret-url" not in caplog.text
+    record = next(r for r in caplog.records if getattr(r, "event", None) == "readiness_failed")
+    assert record.reason == "OperationalError" and not hasattr(record, "sqlstate")
     args = factory.call_args.kwargs["connect_args"]
     assert args["connect_timeout"] == 3
     assert "statement_timeout=2000" in args["options"]
