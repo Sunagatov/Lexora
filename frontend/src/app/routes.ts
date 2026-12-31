@@ -9,5 +9,6 @@ export const routes = {
   favorites:   '/favorites',
   topic:       (slug: string) => `/topics/${slug}`,
   word:        (id: number)   => `/words/${id}`,
+  editWordPattern: '/words/:wordId/edit',
   editWord:    (id: number)   => `/words/${id}/edit`,
 }

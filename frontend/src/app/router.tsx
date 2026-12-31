@@ -24,7 +24,7 @@ export const router = createBrowserRouter([
       {path: 'favorites',          element: <VocabularyPage favoritesOnly />},
       {path: 'words',              element: <AllWordsPage />},
       {path: 'words/:wordId',      element: <WordPage />},
-      {path: 'words/:wordId/edit', element: <WordPage />},
+      {path: routes.editWordPattern, element: <WordPage />},
       {path: 'smart-review',       element: <StudyPage />},
       {path: 'topics/:topicSlug',  element: <StudyPage />},
     ],

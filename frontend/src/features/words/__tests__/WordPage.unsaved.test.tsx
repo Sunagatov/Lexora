@@ -84,3 +84,49 @@ it('sends the values the editor opened with when saving into a refreshed local l
   await waitFor(() => expect(api.updateWord).toHaveBeenCalledWith(1, {notes: 'Phone draft'},
     expect.objectContaining({notes: 'Original note', topic_ids: [1]})))
 })
+
+it('does not need the topic word list to edit a single word', async () => {
+  vi.mocked(api.fetchWords).mockClear()
+  setup()
+  await screen.findByRole('textbox', {name: 'Term'})
+  expect(api.fetchWords).not.toHaveBeenCalled()
+})
+
+it('cannot offer to discard a submitted edit while the server is saving it', async () => {
+  const {router} = setup()
+  let finish!: (updated: Word) => void
+  vi.mocked(api.updateWord).mockImplementationOnce(() => new Promise(resolve => {finish = resolve}))
+  fireEvent.change(await screen.findByLabelText('Term'), {target: {value: 'red apple'}})
+  fireEvent.click(screen.getByRole('button', {name: 'Save'}))
+  await screen.findByRole('button', {name: 'Saving…'})
+  await act(() => router.navigate('/'))
+  expect(screen.queryByRole('button', {name: 'Discard changes'})).toBeNull()
+  expect(router.state.location.pathname).toBe('/words/1/edit')
+  await act(async () => finish({...word, term: 'red apple'}))
+  await waitFor(() => expect(router.state.location.pathname).toBe('/words/1'))
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+it('keeps an unsaved draft and its navigation guard visible after a background refresh fails', async () => {
+  const {client, router} = setup()
+  fireEvent.change(await screen.findByLabelText('Term'), {target: {value: 'red apple'}})
+  vi.mocked(api.fetchWord).mockRejectedValueOnce(new TypeError('Offline'))
+  await act(() => client.invalidateQueries({queryKey: queryKeys.word(1)}))
+  await waitFor(() => expect(client.getQueryState(queryKeys.word(1))?.status).toBe('error'))
+  await act(() => router.navigate('/'))
+  await screen.findByRole('button', {name: 'Keep editing'})
+  fireEvent.click(screen.getByRole('button', {name: 'Keep editing'}))
+  expect(screen.getByDisplayValue('red apple')).toBeTruthy()
+})
+
+it('keeps an unconfirmed save editable and waits for an explicit retry', async () => {
+  const {router} = setup()
+  vi.mocked(api.updateWord).mockRejectedValueOnce(new DOMException('Timed out', 'TimeoutError'))
+  fireEvent.change(await screen.findByLabelText('Term'), {target: {value: 'red apple'}})
+  fireEvent.click(screen.getByRole('button', {name: 'Save'}))
+  expect((await screen.findByRole('alert')).textContent).toContain('Could not confirm the save')
+  expect(screen.getByDisplayValue('red apple').matches(':disabled')).toBe(false)
+  expect(api.updateWord).toHaveBeenCalledOnce()
+  await act(() => router.navigate('/'))
+  expect(await screen.findByRole('button', {name: 'Keep editing'})).toBeTruthy()
+})

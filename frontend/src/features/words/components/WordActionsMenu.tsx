@@ -4,6 +4,7 @@ import {Link} from 'react-router-dom'
 import {useMutation, useQueryClient} from '@tanstack/react-query'
 import {routes} from '@/app/routes'
 import {queryKeys} from '@/app/queryKeys'
+import {isUncertainWriteError} from '@/shared/api/apiError'
 import {usePublicConfig} from '@/shared/config/usePublicConfig'
 import {deleteWord} from '@/features/words/api/wordsApi'
 import {invalidateWordDependencies, removeWordFromLists} from '@/features/words/model/wordCache'
@@ -62,7 +63,9 @@ function WordActionsDialog({word, wordList, fromTopicSlug, anchor, onClose}: Pro
         </div>
         {confirming ? <>
           <p>“{word.term}” will be moved to Trash and permanently deleted after {config.data?.trash_retention_days ?? 30} days.</p>
-          {deletion.isError && <p role="alert">Could not move this word to Trash. Please try again.</p>}
+          {deletion.isError && <p role="alert">{isUncertainWriteError(deletion.error)
+            ? 'Could not confirm the move. Check Trash before retrying.'
+            : 'Could not move this word to Trash. Please try again.'}</p>}
           <button type="button" className="word-action-danger" disabled={deletion.isPending} onClick={() => deletion.mutate()}>{deletion.isPending ? 'Moving…' : 'Move to Trash'}</button>
           <button type="button" disabled={deletion.isPending} onClick={() => setConfirming(false)}>Cancel</button>
         </> : <>

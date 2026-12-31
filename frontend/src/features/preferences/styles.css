@@ -195,6 +195,10 @@
   min-width: 150px;
   flex: none;
 }
+.account-language-row select,
+.account-language-checks label {
+  font-family: 'Lexora Flags', 'Inter', system-ui, sans-serif;
+}
 .account-row option {
   color: var(--text);
   background: var(--surface);

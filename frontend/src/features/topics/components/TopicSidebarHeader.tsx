@@ -1,5 +1,5 @@
 import {useRef, useSyncExternalStore, type ReactNode} from 'react'
-import {useLocation, useNavigate} from 'react-router-dom'
+import {useLocation, useMatch, useNavigate} from 'react-router-dom'
 import {routes} from '@/app/routes'
 import {useIsMutating} from '@tanstack/react-query'
 import {languagePreferences, subscribeLanguages} from '@/features/languages/api'
@@ -32,7 +32,7 @@ export function TopicSidebarHeader({
   const searchRef = useRef<HTMLInputElement>(null)
   const language = useSyncExternalStore(subscribeLanguages, languagePreferences)
   const pending = useIsMutating() > 0
-  const editingWord = location.pathname.endsWith('/edit')
+  const editingWord = !!useMatch(routes.editWordPattern)
 
   function openAccount(destination: string) {
     if (pending || editingWord) return

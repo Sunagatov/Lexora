@@ -11,8 +11,7 @@ import {
   setPronunciationPreferences,
   type PronunciationPreferences,
 } from '@/features/languages/pronunciationPreferences'
-import type { SortOption } from '@/features/words/model/wordDomain'
-import type {CefrLevel} from '@/features/words/model/wordDomain'
+import type { CefrLevel, SortOption } from '@/features/words/model/wordDomain'
 
 export type WordMixPreferences = {
   size: number
@@ -161,6 +160,22 @@ export function usePreferences() {
   return useSyncExternalStore(subscribePreferences, preferencesSnapshot).values
 }
 
+let languageChangeBlocked = () => false
+export function guardLanguageChanges(blocked: () => boolean) {
+  languageChangeBlocked = blocked
+  return () => { languageChangeBlocked = () => false }
+}
+
+function publishSynced(values: Preferences, status: 'saved' | 'saving') {
+  // A GET or PATCH may have started before the editor opened. Keep the receipt
+  // but leave this view in its current languages until the next safe refresh.
+  if (languageChangeBlocked()) {
+    const current = languagePreferences()
+    values = {...values, language: current.language, translation_language: current.translationLanguage}
+  }
+  publish(values, status)
+}
+
 function publish(values: Preferences, status: Snapshot['status'], error = '') {
   snapshot = { values, status, error }
   const current = languagePreferences()
@@ -206,7 +221,7 @@ export async function loadPreferences() {
     // Ignore older refreshes and any read overtaken by a local edit.
     if (stillCurrent()) {
       rememberConfirmed(values)
-      publish(values, 'saved')
+      publishSynced(values, 'saved')
     }
   } catch (error) {
     if (stillCurrent()) {
@@ -231,7 +246,7 @@ export async function flushPreferences() {
   saving = true
   const flush = async () => {
     let edits = readEdits()
-    if (!edits.length) publish(readCache().values ?? confirmed, 'saved')
+    if (!edits.length) publishSynced(readCache().values ?? confirmed, 'saved')
     while (edits.length) {
       try {
         const values = await networkRequest<Preferences>('/api/preferences', {
@@ -241,7 +256,7 @@ export async function flushPreferences() {
         })
         rememberConfirmed(values, edits)
         edits = readEdits()
-        publish(applyPatch(values, pendingPatch(edits)), edits.length ? 'saving' : 'saved')
+        publishSynced(applyPatch(values, pendingPatch(edits)), edits.length ? 'saving' : 'saved')
       } catch (error) {
         publish(
           snapshot.values,

@@ -53,8 +53,10 @@ a different replacement is supplied in the same update. Other edits preserve the
 
 Learning and translation selectors live only in My Lexora → Languages. Owner
 preferences sync through `/api/preferences` at login/startup and on focus/reconnect;
-shared list defaults apply across learning libraries. Focus refresh pauses during
-an open word editor or save so a remote language change cannot discard work.
+shared list defaults apply across learning libraries. Focus refresh pauses while
+a word editor, dialog or save is active. A late settings read or save can still
+confirm unrelated settings, but keeps both current languages in the open view.
+The next safe refresh can apply a remote language change.
 Overlapping refreshes keep the newest response. Failed reads retain device
 settings and expose Retry settings; that action also retries pending saves.
 Library changes clear QueryClient and remount scoped views. Returning to words
@@ -125,8 +127,10 @@ language opens All words for the new library instead. The account header include
 the sidebar burger on all screen sizes, without a duplicate Back to words action.
 Mobile account subsections retain navigation to the account overview. Open sidebars
 make underlying content inert and return focus when dismissed.
-Failed sign-out requests show an account error and retain the session/cache until
-sign-out succeeds. Statistics load failures offer Retry within the account.
+A rejected sign-out or failed all-device sign-out shows an account error.
+On a device with offline storage, a network failure during single-device sign-out
+clears local access and queues server revocation as described in `api-surface.md`.
+Statistics load failures offer Retry within the account.
 Expired-session errors from settings reads/saves follow the shared login redirect;
 older refresh failures cannot override a newer successful settings refresh.
 The account's topic drawer shows loading/error states with Retry and preserves

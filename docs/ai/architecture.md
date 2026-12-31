@@ -121,7 +121,12 @@ disables competing restores and purges.
 Word details, Trash, and Daily Word Mix distinguish request failures from missing or empty data
 and offer Retry. Review completion can be retried without saving the word level
 again, and late completion responses cannot replace a newer mix or reduce progress.
-The word editor locks fields during saves and waits for enrichment before saving.
+The word editor skips previous/next word queries. It keeps an open draft and its
+navigation prompt available when a background read fails. It waits for enrichment
+before saving and locks fields while submitting. Navigation during a save or move
+to Trash cannot discard the submitted request. The browser allows 60 seconds for
+enrichment and 20 seconds for a word update or move to Trash. An unconfirmed
+content edit or move is reported without automatically resending it.
 Word edits and knowledge-level writes share a per-word request queue. List and
 Daily Mix caches receive saved words, and failed completion acknowledgements stay
 retryable independently of later successes. Swipe clears a pending completion

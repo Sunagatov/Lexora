@@ -1,11 +1,12 @@
 import {offlineStatus} from '@/features/offline/offline'
 import {useState, useMemo, useEffect, useRef} from 'react'
-import {useParams, useLocation} from 'react-router-dom'
+import {useParams, useLocation, useMatch} from 'react-router-dom'
 import {useQuery, useMutation, useQueryClient} from '@tanstack/react-query'
 import {fetchWord, fetchWords, updateWord, deleteWord, enrichWord} from '@/features/words/api/wordsApi'
 import {fetchTopics} from '@/features/topics/api/topicsApi'
 import type {Word, EnrichResult} from '@/features/words/types/wordTypes'
-import {ApiError, SavedLibraryConflict} from '@/shared/api/apiError'
+import {ApiError, isUncertainWriteError, SavedLibraryConflict} from '@/shared/api/apiError'
+import {routes} from '@/app/routes'
 import {queryKeys} from '@/app/queryKeys'
 import {type EditState, toEditState, buildChangedSavePayload} from '@/features/words/model/wordForm'
 import {buildWordLocationState, resolveWordContextTopic, topicContainsWordThroughSubtree} from '@/features/words/model/wordPageContext'
@@ -22,7 +23,7 @@ export function useWordPageState(options: UseWordPageStateOptions = {}) {
   const {wordId} = useParams<{wordId: string}>()
   const location = useLocation()
   const queryClient = useQueryClient()
-  const editing = location.pathname.endsWith('/edit')
+  const editing = !!useMatch(routes.editWordPattern)
   const locationState = location.state as WordLocationState | null
   const fromTopicSlug = locationState?.fromTopicSlug
   const wordList = locationState?.wordList
@@ -36,7 +37,7 @@ export function useWordPageState(options: UseWordPageStateOptions = {}) {
 
   const numericWordId = Number(wordId)
   const isValidWordId = Number.isInteger(numericWordId) && (numericWordId > 0 || (numericWordId < 0 && offlineStatus().saved))
-  const sequence = useWordSequence(numericWordId, wordList)
+  const sequence = useWordSequence(numericWordId, editing ? undefined : wordList)
 
   useEffect(() => {
     setEnrichPending(false)
@@ -59,10 +60,12 @@ export function useWordPageState(options: UseWordPageStateOptions = {}) {
   const word = wordQuery.data
   const topic = word ? resolveWordContextTopic(word, topics, fromTopicSlug) : undefined
 
+  // Only the reading view uses previous/next navigation.
+  const needsTopicWords = !editing && !wordList && isValidWordId && !!topic
   const topicWordsQuery = useQuery({
     queryKey: topic ? queryKeys.topicWords(topic.id) : ['words', 'topic', 'missing'],
     queryFn: ({signal}) => fetchWords({topicId: topic!.id}, signal),
-    enabled: isValidWordId && !!topic && !wordList,
+    enabled: needsTopicWords,
   })
 
   const saveMutation = useMutation({
@@ -83,6 +86,10 @@ export function useWordPageState(options: UseWordPageStateOptions = {}) {
     onError: (err: Error) => {
       if (err instanceof SavedLibraryConflict) {
         setSaveError(err.message)
+        return
+      }
+      if (isUncertainWriteError(err)) {
+        setSaveError('Could not confirm the save. Check the saved word before retrying.')
         return
       }
       const msg = err instanceof ApiError && err.status === 409
@@ -110,19 +117,21 @@ export function useWordPageState(options: UseWordPageStateOptions = {}) {
         : null
       options.onDeleteSuccess?.(destinationTopicSlug)
     },
-    onError: () => {
+    onError: (error) => {
       setConfirming(false)
-      setSaveError('Failed to delete. Please try again.')
+      setSaveError(isUncertainWriteError(error)
+        ? 'Could not confirm the move. Check Trash before retrying.'
+        : 'Failed to delete. Please try again.')
     },
   })
 
   const topicWords = useMemo(() => {
     const allWords = topicWordsQuery.data ?? []
-    if (!word || !topic) return []
+    if (!needsTopicWords || !word || !topic) return []
     return allWords
       .filter((w) => topicContainsWordThroughSubtree(topic.id, w.topic_ids, topics))
       .sort((a, b) => a.term.localeCompare(b.term))
-  }, [topicWordsQuery.data, word, topic, topics])
+  }, [needsTopicWords, topicWordsQuery.data, word, topic, topics])
 
   const topicIndex = topicWords.findIndex((w) => w.id === word?.id)
   const currentIdx = wordList ? sequence.currentIndex : topicIndex
@@ -246,11 +255,16 @@ export function useWordPageState(options: UseWordPageStateOptions = {}) {
     }
   }
 
+  const isDirty = editing && !!draft && !!initialDraft.current && !navigationAllowed.current
+    && Object.keys(buildChangedSavePayload(draft, initialDraft.current)).length > 0
+  const writing = saveMutation.isPending || deleteMutation.isPending
+  const hasDraft = editing && !!draft && draftRouteId.current === numericWordId && !!word && !!topicsQuery.data
+  const loadFailed = wordQuery.isError || topicsQuery.isError || (needsTopicWords && topicWordsQuery.isError)
+  const missing = wordQuery.error instanceof ApiError && wordQuery.error.status === 404
+
   return {
-    isDirty: editing && !!draft && !!initialDraft.current && !navigationAllowed.current
-      && Object.keys(buildChangedSavePayload(draft, initialDraft.current)).length > 0,
-    shouldBlockNavigation: () => editing && !!draft && !!initialDraft.current && !navigationAllowed.current
-      && Object.keys(buildChangedSavePayload(draft, initialDraft.current)).length > 0,
+    isDirty,
+    shouldBlockNavigation: () => !navigationAllowed.current && (isDirty || writing),
     allowNavigation: () => {navigationAllowed.current = true},
     wordId: numericWordId,
     isInvalidWordId: !isValidWordId,
@@ -283,13 +297,13 @@ export function useWordPageState(options: UseWordPageStateOptions = {}) {
     handleDelete,
     handleEnrich,
     fromTopicSlug,
-    loadError: (wordQuery.isError && !(wordQuery.error instanceof ApiError && wordQuery.error.status === 404))
-      || topicsQuery.isError || (!wordList && topicWordsQuery.isError),
+    loadError: !hasDraft && loadFailed && !missing,
+    refreshError: hasDraft && loadFailed,
     retry: () => {
       void wordQuery.refetch()
       void topicsQuery.refetch()
-      if (topic && !wordList) void topicWordsQuery.refetch()
+      if (needsTopicWords) void topicWordsQuery.refetch()
     },
-    isLoading: isValidWordId && (wordQuery.isLoading || topicsQuery.isLoading || (!wordList && !!topic && topicWordsQuery.isLoading)),
+    isLoading: isValidWordId && !hasDraft && (wordQuery.isLoading || topicsQuery.isLoading || (needsTopicWords && topicWordsQuery.isLoading)),
   }
 }

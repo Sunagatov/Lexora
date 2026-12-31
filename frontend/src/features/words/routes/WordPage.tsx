@@ -36,12 +36,17 @@ export function WordPage() {
   const [isSpeaking, setIsSpeaking] = useState(false)
   // Successful saves and explicit Cancel opt out through the state hook.
   const blocker = useBlocker(s.shouldBlockNavigation)
+  const writing = s.savePending || s.deletePending
   useEffect(() => {
-    if (!s.isDirty) return
+    // An already submitted change cannot be discarded by navigating away.
+    if (writing && blocker.state === 'blocked') blocker.reset()
+  }, [blocker, writing])
+  useEffect(() => {
+    if (!s.isDirty && !writing) return
     const beforeUnload = (event: BeforeUnloadEvent) => {event.preventDefault(); event.returnValue = ''}
     window.addEventListener('beforeunload', beforeUnload)
     return () => window.removeEventListener('beforeunload', beforeUnload)
-  }, [s.isDirty])
+  }, [s.isDirty, writing])
 
   useEffect(() => {
     return () => {
@@ -92,7 +97,7 @@ export function WordPage() {
 
   return (
     <div className={`word-page${editing ? '' : ' word-page-reading'}`}>
-      {blocker.state === 'blocked' && <UnsavedWordDialog
+      {!writing && blocker.state === 'blocked' && <UnsavedWordDialog
         onDiscard={() => {s.allowNavigation(); blocker.proceed()}} onKeep={() => blocker.reset()} />}
       <WordPageHero
         word={word}
@@ -108,7 +113,7 @@ export function WordPage() {
           />
         }
         editing={editing}
-        pending={s.savePending || s.deletePending}
+        pending={writing}
         isSpeaking={isSpeaking}
         onBack={() => editing
           ? navigate(routes.word(s.wordId), {replace: true, state: location.state})
@@ -126,6 +131,10 @@ export function WordPage() {
         </div>}
         {!editing && <WordPageView word={word} topics={topics} hideTranslation hidePOS />}
 
+        {s.refreshError && <div role="alert" className="wp-save-error">
+          Could not refresh the word or its topics. Your draft is still here.
+          <button type="button" className="btn btn-ghost" onClick={s.retry}>Retry</button>
+        </div>}
         {editing && draft && (
           <WordPageEditForm
             draft={draft}

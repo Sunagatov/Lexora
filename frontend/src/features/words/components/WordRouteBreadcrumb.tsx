@@ -10,7 +10,7 @@ import {resolveWordContextTopic} from '@/features/words/model/wordPageContext'
 export function WordRouteBreadcrumb() {
   const location = useLocation()
   const wordMatch = useMatch('/words/:wordId')
-  const editWordMatch = useMatch('/words/:wordId/edit')
+  const editWordMatch = useMatch(routes.editWordPattern)
   const activeMatch = editWordMatch ?? wordMatch
   const wordId = Number(activeMatch?.params.wordId)
   const fromTopicSlug = (location.state as {fromTopicSlug?: string} | null)?.fromTopicSlug

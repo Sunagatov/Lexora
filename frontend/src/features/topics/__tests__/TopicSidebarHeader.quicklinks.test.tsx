@@ -38,6 +38,13 @@ describe('TopicSidebarHeader quick navigation', () => {
     platform.isIOSApp = false
   })
 
+  it.each([['/topics/edit', false], ['/words/2/edit/', true]] as const)(
+    'disables My Lexora only on actual editor routes (%s)', (pathname, disabled) => {
+      renderHeader([pathname])
+      expect(screen.getByRole('button', {name: 'My Lexora'}).matches(':disabled')).toBe(disabled)
+    },
+  )
+
   it('shows Favorites and My Lexora outside the search container', () => {
     renderHeader()
     const quickLinks = screen.getByRole('navigation', {name: 'Quick navigation'})

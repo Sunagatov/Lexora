@@ -50,7 +50,7 @@ export const updateWord = (id: number,
     const ratingOnly = payload.knowledge_level != null
       && keys.every(key => key === 'knowledge_level' || key === 'progress_source')
     const favoriteOnly = typeof payload.is_favorite === 'boolean' && keys.length === 1
-    if (ratingOnly || favoriteOnly) init.signal = AbortSignal.timeout(20_000)
+    init.signal = AbortSignal.timeout(20_000)
     try { return await request<Word>(`/api/words/${id}`, init) }
     catch (error) {
       // A lost response can follow a committed save. Check only single-field
@@ -66,13 +66,13 @@ export const updateWord = (id: number,
     }
   })
 }
-export const deleteWord               = (id: number)                                                    => request<void>(`/api/words/${id}`, {method: 'DELETE'})
+export const deleteWord               = (id: number)                                                    => request<void>(`/api/words/${id}`, {method: 'DELETE', signal: AbortSignal.timeout(20_000)})
 export const updateWordKnowledgeLevel = (id: number, level: WordKnowledgeLevel, source = DEFAULT_WORD_PROGRESS_SOURCE) =>
   updateWord(id, {knowledge_level: level, progress_source: source})
 export const quickAddWord = (payload: {term: string; topic_ids: number[]; translation_entries: string[]; knowledge_level: number; [key: string]: unknown}) =>
   request<Word>('/api/words', {method: 'POST', body: JSON.stringify({...translationPayload(payload), language: languagePreferences().language})})
 export const enrichWord = (term: string) =>
-  request<EnrichResult>('/api/words/enrich', {method: 'POST', body: JSON.stringify({term, language: languagePreferences().language, translation_language: languagePreferences().translationLanguage})})
+  request<EnrichResult>('/api/words/enrich', {method: 'POST', signal: AbortSignal.timeout(60_000), body: JSON.stringify({term, language: languagePreferences().language, translation_language: languagePreferences().translationLanguage})})
 export const restoreWord              = (id: number)                                                    => request<Word>(`/api/trash/words/${id}/restore`, {method: 'POST'})
 export const fetchTrashWords          = ()                                                              => request<(Word & {deleted_at: string})[]>('/api/trash/words')
 
