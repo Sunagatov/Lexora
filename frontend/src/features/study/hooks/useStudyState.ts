@@ -56,10 +56,8 @@ export function useStudyState() {
   const topicWords = wordsQuery.data ?? []
   const loadError = topicsQuery.isError || sidebarStatsQuery.isError || wordsQuery.isError
 
-  const filter = useWordFilter(topicWords, {defaultPageSize, topics, syncUrl: !isSmartReview, isLoading: topicsQuery.isLoading || wordsQuery.isLoading || loadError})
-  const update = useWordUpdate(() =>
-    filter.setFrozenIds((cur) => cur ?? filter.filteredWords.map((w) => w.id)),
-  )
+  const filter = useWordFilter(topicWords, {collectionId: topicState.selectedTopicId, defaultPageSize, topics, syncUrl: !isSmartReview, isLoading: topicsQuery.isLoading || wordsQuery.isLoading || loadError})
+  const update = useWordUpdate(filter.freezeOrder)
   const [failedLevel, setFailedLevel] = useState<{wordId: number; level: WordKnowledgeLevel} | null>(null)
   async function updateLevel(wordId: number, level: WordKnowledgeLevel) {
     setFailedLevel(null)

@@ -47,8 +47,20 @@ it('summarizes the complete filtered collection rather than the current page', (
 it('updates the summary while keeping a newly rated word in the stable review list', () => {
   const {result, rerender} = renderHook(({items}) => useWordFilter(items), {wrapper, initialProps: {items: words}})
   act(() => result.current.setLevelFilter(1))
-  act(() => result.current.setFrozenIds(result.current.filteredWords.map(word => word.id)))
+  act(() => result.current.freezeOrder())
   rerender({items: words.map(word => word.id === 1 ? {...word, knowledge_level: 4} : word)})
   expect(result.current.filteredWords.map(word => word.id)).toEqual([1])
   expect(result.current.levelSummary).toEqual({1: 0, 3: 0, 4: 1, 5: 0})
+})
+
+it('reapplies the filter when another set contains a word rated in the previous one', () => {
+  const {result, rerender} = renderHook(({items, collectionId}) => useWordFilter(items, {collectionId}),
+    {wrapper, initialProps: {items: words, collectionId: 1}})
+  act(() => result.current.setLevelFilter(1))
+  act(() => result.current.freezeOrder())
+  const rated = words.map(word => word.id === 1 ? {...word, knowledge_level: 4 as const} : word)
+  rerender({items: rated, collectionId: 1})
+  expect(result.current.filteredWords.map(word => word.id)).toEqual([1])
+  rerender({items: rated, collectionId: 2})
+  expect(result.current.filteredWords).toEqual([])
 })

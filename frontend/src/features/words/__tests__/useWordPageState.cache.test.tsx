@@ -182,6 +182,8 @@ describe('useWordPageState cache invalidation', () => {
       expect(screen.getByText('delete')).toBeTruthy()
     })
 
+    queryClient.setQueryData(queryKeys.smartReview, {id: 1, total_count: 2, completed_count: 1,
+      items: [{id: 101, word_id: 10, is_completed: true}, {id: 102, word_id: 11, is_completed: false}]})
     const wordFetchCount = vi.mocked(wordsApi.fetchWord).mock.calls.length
     fireEvent.click(screen.getByText('delete'))
 
@@ -192,6 +194,9 @@ describe('useWordPageState cache invalidation', () => {
     await waitFor(() => {
       expect(invalidateSpy).toHaveBeenCalledWith({queryKey: queryKeys.words})
     })
+    expect(queryClient.getQueryData(queryKeys.smartReview)).toEqual({id: 1, total_count: 1, completed_count: 0,
+      items: [{id: 102, word_id: 11, is_completed: false}]})
+    expect(queryClient.getQueryState(queryKeys.smartReview)?.isInvalidated).toBe(true)
     // Navigation may take another render; do not reload the deleted detail meanwhile.
     expect(wordsApi.fetchWord).toHaveBeenCalledTimes(wordFetchCount)
     expect(queryClient.getQueryState(queryKeys.word(10))?.isInvalidated).toBe(true)

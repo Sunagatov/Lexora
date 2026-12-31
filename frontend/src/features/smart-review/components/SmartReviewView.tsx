@@ -69,16 +69,14 @@ export function SmartReviewView({queue, isLoading, topics = []}: Props) {
 
   useEffect(() => { setPanelWordId(null); setFailedLevel(null) }, [queueId])
 
-  const filter = useWordFilter(words, {defaultPageSize, isLoading, topics, syncUrl: view === 'list'})
+  const filter = useWordFilter(words, {collectionId: queueId, defaultPageSize, isLoading, topics, syncUrl: view === 'list'})
   useEffect(() => {
     if (panelWordId !== null && !filter.pageWords.some(word => word.id === panelWordId)) {
       setPanelWordId(null)
     }
   }, [panelWordId, filter.pageWords])
-  const update = useWordUpdate(
-    () => filter.setFrozenIds((cur) => cur ?? filter.filteredWords.map((w) => w.id)),
-    'smart_review',
-  )
+  const update = useWordUpdate(filter.freezeOrder, 'smart_review')
+  const savingReview = review.isCompleting || !!update.pendingWordIds?.size
 
   async function handleUpdate(wordId: number, level: WordKnowledgeLevel) {
     setFailedLevel(null)
@@ -125,7 +123,7 @@ export function SmartReviewView({queue, isLoading, topics = []}: Props) {
       </div>}
       {review.actionError && <div role="alert" className="wp-save-error">
         {review.actionError}
-        <button type="button" className="btn btn-ghost" onClick={review.retryAction}>Retry</button>
+        <button type="button" className="btn btn-ghost" disabled={isRefreshing || savingReview} onClick={review.retryAction}>Retry</button>
       </div>}
       <div className={splitClassName}>
         <WordCollectionView
@@ -134,8 +132,8 @@ export function SmartReviewView({queue, isLoading, topics = []}: Props) {
             {label: 'All words', onClick: () => navigate(routes.home)},
             {label: 'Daily Word Mix', isActive: true},
           ]} />}
-          collectionAction={<button type="button" className="btn btn-ghost toolbar-mix-refresh" onClick={() => refresh()} disabled={isRefreshing || settingsSaving} aria-label="New set" aria-busy={isRefreshing}
-            title={settingsSaving ? 'Waiting for settings to finish saving' : 'Create a new word mix'}>
+          collectionAction={<button type="button" className="btn btn-ghost toolbar-mix-refresh" onClick={() => refresh()} disabled={isRefreshing || settingsSaving || savingReview} aria-label="New set" aria-busy={isRefreshing}
+            title={settingsSaving || savingReview ? 'Waiting for changes to finish saving' : 'Create a new word mix'}>
             <span aria-hidden="true">↻</span> {isRefreshing ? 'Creating…' : 'New set'}
           </button>}
           progressLabel="Daily Word Mix knowledge"

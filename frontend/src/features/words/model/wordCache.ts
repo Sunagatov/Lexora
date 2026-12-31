@@ -81,6 +81,13 @@ export function removeWordFromLists(queryClient: QueryClient, wordId: number): v
   queryClient.setQueriesData<WordListResponse>({queryKey: queryKeys.wordList}, current =>
     current ? {...current, words: current.words.filter(word => word.id !== wordId)} : current,
   )
+  const mix = queryClient.getQueryData<StudyQueue>(queryKeys.smartReview)
+  if (mix?.items.some(item => item.word_id === wordId)) {
+    const items = mix.items.filter(item => item.word_id !== wordId)
+    queryClient.setQueryData(queryKeys.smartReview, {...mix, items, total_count: items.length,
+      completed_count: items.filter(item => item.is_completed).length})
+    void queryClient.invalidateQueries({queryKey: queryKeys.smartReview})
+  }
   // Keep the mounted detail query until navigation completes, avoiding a refetch
   // of the word we just deleted. Revisiting its page must still load fresh data.
   queryClient.removeQueries({queryKey: queryKeys.word(wordId), type: 'inactive'})

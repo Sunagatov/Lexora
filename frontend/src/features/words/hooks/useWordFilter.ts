@@ -5,11 +5,13 @@ import {filterAndSort, buildLevelSummary} from '@/features/words/model/wordDomai
 import {topicContainsWordThroughSubtree} from '@/features/words/model/wordPageContext'
 import {useWordFilterControls} from '@/features/words/hooks/useWordFilterControls'
 
-type Options = {defaultPageSize?: number; syncUrl?: boolean; isLoading?: boolean; topics?: Topic[]}
+type Options = {collectionId?: number | null; defaultPageSize?: number; syncUrl?: boolean; isLoading?: boolean; topics?: Topic[]}
 const EMPTY_TOPICS: Topic[] = []
 export function useWordFilter(topicWords: Word[], options: Options = {}) {
-  const [frozenIds, setFrozenIds] = useState<number[] | null>(null)
-  const controls = useWordFilterControls({...options, onControlsChange: () => setFrozenIds(null)})
+  const [frozen, setFrozen] = useState<{collectionId?: number | null; ids: number[]} | null>(null)
+  if (frozen && frozen.collectionId !== options.collectionId) setFrozen(null)
+  const frozenIds = frozen?.ids ?? null
+  const controls = useWordFilterControls({...options, onControlsChange: () => setFrozen(null)})
   const {wordSearch, levelFilter, posFilter, cefrFilter, completeness, sortBy, thenSortBy, topicFilter, page, pageSize, setPage} = controls
   const topics = options.topics ?? EMPTY_TOPICS
   const topicIds = useMemo(() => topicFilter.length ? [...new Set([...topicFilter,
@@ -27,5 +29,8 @@ export function useWordFilter(topicWords: Word[], options: Options = {}) {
   const pageWords = useMemo(() => filteredWords.slice((safePage - 1) * pageSize, safePage * pageSize), [filteredWords, safePage, pageSize])
   const pageStart = pageWords.length ? (safePage - 1) * pageSize + 1 : 0
   const pageEnd = pageWords.length ? pageStart + pageWords.length - 1 : 0
-  return {...controls, frozenIds, setFrozenIds, levelSummary, filteredWords, pageWords, page: safePage, totalPages, pageStart, pageEnd}
+  function freezeOrder() {
+    setFrozen(current => current ?? {collectionId: options.collectionId, ids: filteredWords.map(word => word.id)})
+  }
+  return {...controls, freezeOrder, levelSummary, filteredWords, pageWords, page: safePage, totalPages, pageStart, pageEnd}
 }

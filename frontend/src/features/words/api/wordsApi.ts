@@ -46,14 +46,15 @@ export const updateWord = (id: number,
   const headers = buildRequestHeaders()
   const init: LocalRequestInit = {method: 'PUT', body, headers, ...(baseline ? {wordEditBaseline: {...baseline}} : {})}
   return enqueueWordWrite(id, async () => {
+    const keys = Object.keys(payload)
+    const ratingOnly = payload.knowledge_level != null
+      && keys.every(key => key === 'knowledge_level' || key === 'progress_source')
+    const favoriteOnly = typeof payload.is_favorite === 'boolean' && keys.length === 1
+    if (ratingOnly || favoriteOnly) init.signal = AbortSignal.timeout(20_000)
     try { return await request<Word>(`/api/words/${id}`, init) }
     catch (error) {
       // A lost response can follow a committed save. Check only single-field
       // changes, and keep later writes queued until verification finishes.
-      const keys = Object.keys(payload)
-      const ratingOnly = payload.knowledge_level != null
-        && keys.every(key => key === 'knowledge_level' || key === 'progress_source')
-      const favoriteOnly = typeof payload.is_favorite === 'boolean' && keys.length === 1
       if (isUncertainWriteError(error) && (ratingOnly || favoriteOnly)) {
         const field = ratingOnly ? 'knowledge_level' : 'is_favorite'
         try {

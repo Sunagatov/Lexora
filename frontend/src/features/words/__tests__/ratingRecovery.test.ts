@@ -6,10 +6,11 @@ import {ApiError} from '@/shared/api/apiError'
 vi.mock('@/shared/api/http', () => ({request: vi.fn(), buildRequestHeaders: () => new Headers({'X-Lexora-Language': 'en'})}))
 beforeEach(() => vi.mocked(request).mockReset())
 
-it.each([new TypeError('connection dropped'), new ApiError(504, 'gateway timeout')])('confirms a saved rating after an uncertain response without repeating the write: %s', async error => {
+it.each([new DOMException('timed out', 'TimeoutError'), new TypeError('connection dropped'), new ApiError(504, 'gateway timeout')])('confirms a saved rating after an uncertain response without repeating the write: %s', async error => {
   vi.mocked(request).mockRejectedValueOnce(error).mockResolvedValueOnce({id: 1, knowledge_level: 4})
   await expect(updateWordKnowledgeLevel(1, 4, 'smart_review')).resolves.toMatchObject({knowledge_level: 4})
   expect(request).toHaveBeenCalledTimes(2)
+  expect(vi.mocked(request).mock.calls[0][1]?.signal).toBeInstanceOf(AbortSignal)
   expect(vi.mocked(request).mock.calls.map(([, init]) => init?.method ?? 'GET')).toEqual(['PUT', 'GET'])
   expect(vi.mocked(request).mock.calls[1][1]?.headers).toBe(vi.mocked(request).mock.calls[0][1]?.headers)
 })
@@ -52,6 +53,7 @@ it('holds the word write queue until verification finishes', async () => {
 it.each([true, false])('checks a lost favorite response (%s) without repeating the PUT', async is_favorite => {
   vi.mocked(request).mockRejectedValueOnce(new ApiError(504, 'lost response')).mockResolvedValueOnce({id: 1, is_favorite})
   await expect(updateWord(1, {is_favorite})).resolves.toEqual({id: 1, is_favorite})
+  expect(vi.mocked(request).mock.calls[0][1]?.signal).toBeInstanceOf(AbortSignal)
   expect(vi.mocked(request).mock.calls.map(([, init]) => init?.method ?? 'GET')).toEqual(['PUT', 'GET'])
   expect(vi.mocked(request).mock.calls[1][1]).toMatchObject({signal: expect.any(AbortSignal)})
 })

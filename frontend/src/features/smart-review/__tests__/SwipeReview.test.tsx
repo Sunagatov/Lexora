@@ -120,6 +120,35 @@ describe('swipe review', () => {
     expect(update).not.toHaveBeenCalled()
     expect(complete).not.toHaveBeenCalled()
   })
+  it('clears a lost acknowledgement on a live refetch without replaying either write', async () => {
+    complete.mockRejectedValueOnce(new Error('connection closed'))
+    const q = queue()
+    const view = open(q)
+    fireEvent.click(screen.getByRole('button', {name: 'Mark Strong'}))
+    await screen.findByRole('alert')
+    const refreshed = queue()
+    refreshed.items[0].is_completed = true
+    refreshed.items[0].word.knowledge_level = 4
+    refreshed.completed_count = 1
+    view.rerender(<SwipeReview queue={refreshed} onBackToList={vi.fn()} />)
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByRole('heading', {name: 'adapt'})).toBeTruthy()
+    expect(JSON.parse(localStorage.getItem(swipeStorageKey('en'))!)).toMatchObject({cursor: 1, pending: null})
+    expect(update).toHaveBeenCalledOnce()
+    expect(complete).toHaveBeenCalledOnce()
+  })
+
+  it('advances to the next live card when the displayed word disappears from a saved mix', () => {
+    const q = queue()
+    const view = open(q)
+    const reduced = {...q, items: q.items.slice(1), total_count: 1}
+    view.rerender(<SwipeReview queue={reduced} onBackToList={vi.fn()} />)
+    expect(screen.getByRole('heading', {name: 'adapt'})).toBeTruthy()
+    expect(screen.getByText('1 / 1')).toBeTruthy()
+    expect(update).not.toHaveBeenCalled()
+    expect(complete).not.toHaveBeenCalled()
+  })
+
   it('shows translations immediately, provides four actions and has no Undo', () => {
     open()
     expect(screen.getByRole('heading', {name: 'resilient'})).toBeTruthy()
@@ -183,6 +212,7 @@ describe('swipe review', () => {
     fireEvent.click(screen.getByRole('button', {name: 'Mark Strong'}))
     expect(screen.getByRole('heading', {name: 'adapt'})).toBeTruthy()
     expect(screen.getByRole('status').textContent).toBe('Saving rating…')
+    expect(screen.queryByRole('link', {name: /Word details/})).toBeNull()
     expect(loadSwipeSession(q, 'en').cursor).toBe(0)
     expect((screen.getByRole('button', {name: 'Mark Strong'}) as HTMLButtonElement).disabled).toBe(true)
     await act(async () => { acknowledgeLevel() })

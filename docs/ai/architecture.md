@@ -89,6 +89,8 @@ Knowledge saves update badges and collection progress while retaining the curren
 page membership/order. Paginated word queries are marked stale without refetching
 for knowledge-only updates, and do not refresh on focus, reconnect, or remount.
 Changing list controls/pages or reloading fetches the current saved ordering.
+Topic lists and Daily Word Mix keep a rated word in place only for the current
+collection. A different topic or new set reapplies the filters to all its words.
 
 Topic views load the complete topic for local filtering and navigation. The
 online loader uses pages of 200, passes through query cancellation and rejects
@@ -122,8 +124,12 @@ again, and late completion responses cannot replace a newer mix or reduce progre
 The word editor locks fields during saves and waits for enrichment before saving.
 Word edits and knowledge-level writes share a per-word request queue. List and
 Daily Mix caches receive saved words, and failed completion acknowledgements stay
-retryable independently of later successes. A stored Swipe acknowledgement is
-cleared when the refreshed server queue already marks that item complete.
+retryable independently of later successes. Swipe clears a pending completion
+when a reload or a background read confirms it. If a card disappears
+from an open saved set, Swipe keeps the remaining order and adjusts the cursor.
+Moving a word to Trash removes it from the
+cached mix and refreshes the active queue. A saved library keeps the hidden
+card’s completion if the word returns before the mix is replaced.
 
 Unsaved word edits block route navigation until kept or explicitly discarded;
 successful saves and explicit Cancel navigation bypass that guard. Detail panels
@@ -171,6 +177,14 @@ Untagged words share a separate bucket. Selection rotates through nonempty
 buckets, then loads the chosen words and shuffles the set. Reuse and completion
 require active, undeleted words in the queue's learning language.
 
+New set allows one refresh request at a time. After a lost response, a read
+that finds a different queue clears the warning. If the read fails, Retry
+checks the current queue again before allowing another replacement.
+The browser gives mix reads and refreshes 20 seconds, and each idempotent
+completion attempt 12 seconds. Single-field rating and favorite requests
+have a 20-second deadline starting when the write reaches the front of its
+word’s queue. After an uncertain response, a read checks the saved field.
+
 The List and Swipe views of Daily Word Mix share a queue. Swipe presents one
 word with its translations, selected pronunciation and a saved example. Right
 rates Strong (4), left Parked (5), up Okay (3), and down skips locally without a
@@ -187,8 +201,9 @@ language changes do not discard this learning-language session. Skips are offere
 again at the end, and unrated words reached by navigation are offered as remaining
 work. Ratings advance only after level and completion requests succeed; a failed
 completion retries without submitting the saved rating again, including after
-reload. Pending saves block mode switching and navigation. Window focus does not
-silently regenerate the active review queue. Expired/server-replaced queues still
+reload. While saving, the preview card disables ratings, browsing and the word
+details link. Window focus does not silently regenerate the active review queue.
+Expired/server-replaced queues still
 follow the existing queue lifecycle; progress is not claimed to sync between devices.
 
 ### AI topic suggestion flow

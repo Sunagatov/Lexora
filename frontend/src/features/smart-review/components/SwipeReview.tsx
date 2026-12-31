@@ -66,7 +66,7 @@ function SwipeCard({item, navigation, onAction, disabled}: {
             <span>Example</span><p>{item.word.example_entries[0]}</p>
           </div>}
         </div>
-        <div className="mix-card-footer"><span>{LEVEL_LABELS[item.word.knowledge_level ?? 0] ?? 'Not rated'}</span><Link to={routes.word(item.word_id)} state={navigation.state} onClick={event => navigation.openWord(event, item.word_id)}>Word details ↗</Link></div>
+        <div className="mix-card-footer"><span>{LEVEL_LABELS[item.word.knowledge_level ?? 0] ?? 'Not rated'}</span>{!disabled && <Link to={routes.word(item.word_id)} state={navigation.state} onClick={event => navigation.openWord(event, item.word_id)}>Word details ↗</Link>}</div>
         {hasDrag && <div className="mix-swipe-preview" aria-live="polite">
           {preview.arrow} {preview.label}
           {swipe.action !== 4 && <small>{swipe.action !== null ? 'Release to apply' : 'Keep swiping · Move back to cancel'}</small>}

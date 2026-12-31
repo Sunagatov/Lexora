@@ -178,6 +178,71 @@ describe('useSmartReview cache recovery', () => {
     await waitFor(() => expect(result.current.actionError).toBeNull())
   })
 
+  it('accepts a replacement set after a lost refresh response and does not discard it on Retry', async () => {
+    const client = new QueryClient({defaultOptions: {queries: {retry: false}}})
+    const queue = {id: 10, items: [], completed_count: 0} as unknown as StudyQueue
+    client.setQueryData(queryKeys.smartReview, queue)
+    vi.mocked(smartReviewApi.refreshSmartReview).mockRejectedValueOnce(new TypeError('response lost'))
+    vi.mocked(smartReviewApi.fetchSmartReview).mockResolvedValueOnce({...queue, id: 11})
+    const {result} = renderHook(() => useSmartReview(), {wrapper: wrapper(client)})
+    act(() => result.current.refresh())
+    await waitFor(() => expect(result.current.queue?.id).toBe(11))
+    expect(result.current.actionError).toBeNull()
+    await act(async () => result.current.retryAction())
+    expect(smartReviewApi.refreshSmartReview).toHaveBeenCalledOnce()
+  })
+
+  it('retries the read when the server may have created a set but verification failed', async () => {
+    const client = new QueryClient({defaultOptions: {queries: {retry: false}}})
+    const queue = {id: 10, items: [], completed_count: 0} as unknown as StudyQueue
+    client.setQueryData(queryKeys.smartReview, queue)
+    vi.mocked(smartReviewApi.refreshSmartReview).mockRejectedValueOnce(new TypeError('lost response'))
+    vi.mocked(smartReviewApi.fetchSmartReview).mockRejectedValueOnce(new TypeError('offline'))
+      .mockResolvedValueOnce({...queue, id: 12})
+    const {result} = renderHook(() => useSmartReview(), {wrapper: wrapper(client)})
+    act(() => result.current.refresh())
+    await waitFor(() => expect(result.current.loadError).toBe(true))
+    act(() => result.current.retryAction())
+    await waitFor(() => expect(result.current.queue?.id).toBe(12))
+    expect(result.current.actionError).toBeNull()
+    expect(smartReviewApi.refreshSmartReview).toHaveBeenCalledOnce()
+  })
+
+  it('does not count a removed item when a full acknowledgement arrives late', async () => {
+    const client = new QueryClient()
+    const queue = {id: 1, total_count: 1, completed_count: 0, items: [{id: 102, is_completed: false}]} as StudyQueue
+    client.setQueryData(queryKeys.smartReview, queue)
+    vi.mocked(smartReviewApi.completeSmartReviewItem).mockResolvedValueOnce({...queue, total_count: 2, completed_count: 1,
+      items: [...queue.items, {id: 101, is_completed: true, completed_at: '2026-11-11T20:00:00Z'}]} as StudyQueue)
+    const {result} = renderHook(() => useSmartReview(false), {wrapper: wrapper(client)})
+    await act(async () => {await result.current.completeItemAsync(101)})
+    expect(client.getQueryData(queryKeys.smartReview)).toEqual(queue)
+  })
+
+  it('allows just one New set request at a time, including rapid repeated clicks', async () => {
+    const client = new QueryClient()
+    const queue = {id: 10, items: [], completed_count: 0} as unknown as StudyQueue
+    client.setQueryData(queryKeys.smartReview, queue)
+    vi.mocked(smartReviewApi.refreshSmartReview).mockResolvedValue({...queue, id: 11})
+    const {result} = renderHook(() => useSmartReview(false), {wrapper: wrapper(client)})
+    act(() => { result.current.refresh(); result.current.refresh() })
+    await waitFor(() => expect(result.current.queue?.id).toBe(11))
+    expect(smartReviewApi.refreshSmartReview).toHaveBeenCalledOnce()
+  })
+
+  it('does not repopulate a cleared cache with a late full completion', async () => {
+    const client = new QueryClient()
+    const queue = {id: 10, items: [], completed_count: 0} as unknown as StudyQueue
+    client.setQueryData(queryKeys.smartReview, queue)
+    vi.mocked(smartReviewApi.completeSmartReviewItem).mockImplementationOnce(async () => {
+      client.clear()
+      return queue
+    })
+    const {result} = renderHook(() => useSmartReview(false), {wrapper: wrapper(client)})
+    await act(async () => {await result.current.completeItemAsync(101)})
+    expect(client.getQueryData(queryKeys.smartReview)).toBeUndefined()
+  })
+
   it('refetches the queue when refreshing fails', async () => {
     const queryClient = new QueryClient({
       defaultOptions: {queries: {retry: false}, mutations: {retry: false}},
