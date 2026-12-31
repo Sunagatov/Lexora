@@ -165,7 +165,7 @@ class WordResponse(BaseModel):
     image_url: str | None
     part_of_speech: str | None
     cefr_level: str | None
-    register: str | None
+    register: str | None = None
     countability: str | None
     frequency_rank: int | None
     knowledge_level: int | None

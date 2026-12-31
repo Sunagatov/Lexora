@@ -13,7 +13,6 @@ from app.features.words.constants import (
     PART_OF_SPEECH_VALUES,
     CefrLevel,
     KnowledgeLevel,
-    WordRegister,
 )
 from app.features.words.enrichment import clean_word_entries
 
@@ -27,7 +26,7 @@ class AiWordContent(BaseModel):
     countability: str | None = None
     part_of_speech: str | None = None
     cefr_level: CefrLevel | None = None
-    register: WordRegister | None = None
+    # Declare register on each concrete input. Inheritance picks up the metaclass method as its default.
     frequency_rank: int | None = Field(default=None, ge=1)
     definition: str | None = None
     synonym_entries: list[JsonEntry] | None = Field(default=None, max_length=20)

@@ -1,11 +1,25 @@
+import json
+import warnings
 from typing import cast
 
 import pytest
 from pydantic import ValidationError
+from pydantic.json_schema import PydanticJsonSchemaWarning
 
-from app.features.words.ai_review.schemas import AiReviewImportRequest, AiReviewImportWord
+from app.features.words.ai_curation.schemas import (
+    AiCurationAllowedValues,
+    AiCurationWord,
+    WordCreateV2,
+    WordUpdateV2,
+)
+from app.features.words.ai_review.schemas import (
+    AiReviewAllowedValues,
+    AiReviewImportRequest,
+    AiReviewImportWord,
+    AiReviewWord,
+)
 from app.features.words.constants import PROGRESS_SOURCE_JSON_IMPORT
-from app.features.words.schemas import WordUpdate
+from app.features.words.schemas import WordResponse, WordUpdate
 
 
 def _bad_review_words(data: list[dict[str, object]]) -> list[AiReviewImportWord]:
@@ -63,3 +77,29 @@ def test_word_update_accepts_json_import_progress_source() -> None:
     payload = WordUpdate(knowledge_level=3, progress_source=PROGRESS_SOURCE_JSON_IMPORT)
 
     assert payload.progress_source == PROGRESS_SOURCE_JSON_IMPORT
+
+
+@pytest.mark.parametrize(
+    ("model", "data"),
+    [
+        (AiReviewImportWord, {"id": 1, "term": "sample"}),
+        (WordUpdateV2, {"id": 1}),
+        (WordCreateV2, {"term": "sample", "target_topic_refs": [{"topic_id": 1}], "translation_entries": ["пример"]}),
+    ],
+)
+def test_import_register_is_serializable_and_distinguishes_omission_from_null(model, data) -> None:
+    omitted = model.model_validate(data)
+    assert json.loads(omitted.model_dump_json())["register"] is None
+    assert "register" not in omitted.model_dump(exclude_unset=True)
+    for value in (None, "formal"):
+        supplied = model.model_validate({**data, "register": value})
+        assert supplied.model_dump(exclude_unset=True)["register"] == value
+    with pytest.raises(ValidationError):
+        model.model_validate({**data, "register": "unknown"})
+
+
+def test_word_schemas_publish_serializable_register_defaults() -> None:
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", PydanticJsonSchemaWarning)
+        for model in (AiReviewAllowedValues, AiReviewWord, AiCurationAllowedValues, AiCurationWord, WordResponse):
+            assert "register" in model.model_json_schema()["properties"]

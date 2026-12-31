@@ -15,6 +15,7 @@ from app.features.words.constants import (
     KNOWLEDGE_LEVEL_MIN,
     WORD_TERM_MAX_LEN,
     KnowledgeLevel,
+    WordRegister,
 )
 
 
@@ -55,6 +56,7 @@ class _WordPayloadBase(AiWordContent):
 
 
 class WordUpdateV2(_WordPayloadBase):
+    register: WordRegister | None = None
     id: int = Field(gt=0)
     term: str | None = Field(default=None, min_length=1, max_length=WORD_TERM_MAX_LEN)
     is_active: bool | None = None
@@ -68,6 +70,7 @@ class WordUpdateV2(_WordPayloadBase):
 
 
 class WordCreateV2(_WordPayloadBase):
+    register: WordRegister | None = None
     target_topic_refs: list[TopicRef] = Field(min_length=1, max_length=20)
     term: str = Field(min_length=1, max_length=WORD_TERM_MAX_LEN)
     translation_entries: list[JsonEntry] = Field(min_length=1, max_length=20)

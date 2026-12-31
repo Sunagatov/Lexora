@@ -6,7 +6,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.features.words.ai_word_schemas import AiWordContent
-from app.features.words.constants import WORD_TERM_MAX_LEN
+from app.features.words.constants import REGISTER_VALUES, WORD_TERM_MAX_LEN, WordRegister
 
 SCHEMA_VERSION = "lexora.ai-review.v1"
 
@@ -27,7 +27,7 @@ class AiReviewAllowedValues(BaseModel):
     countability: list[str]
     part_of_speech: list[str]
     cefr_level: list[str]
-    register: list[str]
+    register: list[str] = Field(default_factory=lambda: list(REGISTER_VALUES))
     language: list[str]
 
 
@@ -42,7 +42,7 @@ class AiReviewWord(BaseModel):
     countability: str | None
     part_of_speech: str | None
     cefr_level: str | None
-    register: str | None
+    register: str | None = None
     frequency_rank: int | None
     verb_form: dict | None
     synonym_entries: list[str]
@@ -66,6 +66,7 @@ class AiReviewExportResponse(BaseModel):
 
 
 class AiReviewImportWord(AiWordContent):
+    register: WordRegister | None = None
     id: int = Field(gt=0)
     term: str = Field(min_length=1, max_length=WORD_TERM_MAX_LEN)
 

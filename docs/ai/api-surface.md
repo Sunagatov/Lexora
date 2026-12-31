@@ -297,7 +297,9 @@ Name uniqueness and exact-name import resolution use Unicode case folding
 Word create/update and bulk-input schemas validate CEFR (A1–C2), register and
 countability against the canonical choices before writing. Invalid choices and an
 explicit null update language return `422`. AI import schemas validate the same
-choices; naive legacy export timestamps are interpreted as UTC for stale checks.
+choices. Omitting `register` leaves it out of an update. Explicit null clears it.
+The public JSON key is `register` in both AI formats. Naive legacy export
+timestamps are interpreted as UTC for stale checks.
 Search treats SQL pattern characters (`%` and `_`) as literal text.
 
 Knowledge categories are `1` Weak, `3` Okay, `4` Strong and `5` Parked (or null

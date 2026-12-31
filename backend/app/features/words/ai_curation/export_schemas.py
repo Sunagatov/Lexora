@@ -3,9 +3,10 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.features.words.ai_curation.schema_support import SCHEMA_VERSION, PaginationMeta
+from app.features.words.constants import REGISTER_VALUES
 
 
 class AiCurationTopicSummary(BaseModel):
@@ -26,7 +27,7 @@ class AiCurationAllowedValues(BaseModel):
     countability: list[str]
     part_of_speech: list[str]
     cefr_level: list[str]
-    register: list[str]
+    register: list[str] = Field(default_factory=lambda: list(REGISTER_VALUES))
     language: list[str]
 
 
@@ -47,7 +48,7 @@ class AiCurationWord(BaseModel):
     countability: str | None
     part_of_speech: str | None
     cefr_level: str | None
-    register: str | None
+    register: str | None = None
     frequency_rank: int | None
     verb_form: dict | None
     synonym_entries: list[str]
