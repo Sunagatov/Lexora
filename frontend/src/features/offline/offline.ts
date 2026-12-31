@@ -11,6 +11,7 @@ import type {Change, OfflineBackup, OfflineConflict, OfflineWord, RemappedWords,
 import {changeLabel, chooseUploads, describeRejected, repairRejectedCreations, retryAgainstServer, undoRejected, uploadChanges} from './queuedChanges'
 import type {StudyQueue} from '@/features/smart-review/types/studyQueueTypes'
 import {CSRF_TOKEN_STORAGE_KEY} from '@/shared/auth/storage'
+import {deferredLogoutKey, finishDeferredLogout, readCurrentSession, retryDeferredLogout} from './offlineSession'
 import {hasOfflineAccess, rememberOfflineAccess, revokeOfflineAccess} from '@/shared/auth/offlineAccess'
 import {resolveSavedMix, verifiedMixProgress} from './savedMix'
 import {clearRecallHistory, exportPendingRecallAttempts, pendingRecallCount, refreshOfflinePractice, refreshRecallSyncStatus, syncRecallAttempts} from '@/features/stats/model/recallHistory'
@@ -156,57 +157,19 @@ function requireOfflineAccess() {
   if (!hasOfflineAccess()) throw new ApiError(401, 'Sign in online to open your saved library.')
 }
 
-const deferredLogoutKey = 'lexora-offline-logout'
-
-async function finishDeferredLogout(network: typeof networkRequest) {
-  await withOfflineLock(async () => {
-    // Another tab may have completed the sign-out while we waited.
-    if (!localStorage.getItem(deferredLogoutKey)) return
-    try {
-      // Native requests need a fresh CSRF token after local sign-out.
-      const session = isIOSApp
-        ? await network<{csrf_token: string}>('/auth/session', {signal: AbortSignal.timeout(10_000)})
-        : undefined
-      await network('/auth/logout', {
-        method: 'POST',
-        signal: AbortSignal.timeout(10_000),
-        headers: session ? {'X-CSRF-Token': session.csrf_token} : undefined,
-      })
-    } catch (error) {
-      if (!(error instanceof ApiError && error.status === 401)) throw error
-    }
-    localStorage.removeItem(deferredLogoutKey)
-  })
-}
-
 export function initializeOffline(onRefresh: (resetLists?: boolean) => void): Promise<void> {
   refreshQueries = onRefresh
   initialized ??= (async () => {
-    if (!('indexedDB' in window) || (isIOSApp && !supportsIOSOffline())) return
-    try {
-      const replica = await readReplica().catch(() => readReplica())
-      report(replica)
-      if (replica) await initializeMixProgress(replica)
-    } catch {
-      needsStorageRecovery = true
-      notify({error: 'Could not open device storage. Lexora will retry when you return to the app.'})
-      window.addEventListener('focus', retryOfflineStorage)
-      window.addEventListener('online', retryOfflineStorage)
-      document.addEventListener('visibilitychange', retryOfflineStorage)
-      initialized = undefined
-      return
-    }
-    if ('BroadcastChannel' in window) {
-      channel = new BroadcastChannel('lexora-offline')
-      channel.onmessage = event => {
-        void readReplica().then(report).catch(() => {})
-        refreshQueries(event.data?.resetLists === true)
-      }
-    }
+    // Revoking the previous cookie must work even when IndexedDB cannot open.
+    window.addEventListener('online', retryDeferredLogout)
+    window.addEventListener('focus', retryDeferredLogout)
+    let storageReady = false
     setRequestAdapter(async (path, init, network) => {
-      if ((path === '/auth/session' || path === '/auth/login') && localStorage.getItem(deferredLogoutKey)) {
+      const signOutPending = localStorage.getItem(deferredLogoutKey)
+      if (signOutPending && path.startsWith('/api/')) throw new ApiError(401, 'Sign in to continue.')
+      if (signOutPending && (path === '/auth/session' || path === '/auth/login')) {
         // Finish revoking the old cookie before login can replace it.
-        if (navigator.onLine) await finishDeferredLogout(network)
+        if (navigator.onLine) await finishDeferredLogout()
         if (path === '/auth/session') return {authenticated: false, csrf_token: ''}
         if (!navigator.onLine) throw new ApiError(503, 'Reconnect to sign in.')
       }
@@ -216,7 +179,8 @@ export function initializeOffline(onRefresh: (resetLists?: boolean) => void): Pr
           return {authenticated: hasOfflineAccess(), csrf_token: ''}
         }
         try {
-          const session = await network<{authenticated: boolean; csrf_token: string}>(path, {...init, signal: init.signal ?? AbortSignal.timeout(10_000)})
+          const session = await readCurrentSession(init.signal ?? AbortSignal.timeout(10_000))
+          if (!session) return {authenticated: false, csrf_token: ''}
           if (session.authenticated && session.csrf_token) rememberOfflineAccess()
           return session
         }
@@ -226,6 +190,7 @@ export function initializeOffline(onRefresh: (resetLists?: boolean) => void): Pr
           throw error
         }
       }
+      if (!storageReady) return network(path, init)
       if (path === '/auth/logout' || path === '/auth/logout-all') {
         await syncRecallAttempts()
         return withOfflineLock(async () => {
@@ -286,6 +251,28 @@ export function initializeOffline(onRefresh: (resetLists?: boolean) => void): Pr
       if (init.method && (path.startsWith('/api/words/import/') || path.startsWith('/api/trash/purge'))) await syncOffline(true)
       return value
     })
+    if (!('indexedDB' in window) || (isIOSApp && !supportsIOSOffline())) return
+    try {
+      const replica = await readReplica().catch(() => readReplica())
+      report(replica)
+      if (replica) await initializeMixProgress(replica)
+    } catch {
+      needsStorageRecovery = true
+      notify({error: 'Could not open device storage. Lexora will retry when you return to the app.'})
+      window.addEventListener('focus', retryOfflineStorage)
+      window.addEventListener('online', retryOfflineStorage)
+      document.addEventListener('visibilitychange', retryOfflineStorage)
+      initialized = undefined
+      return
+    }
+    if ('BroadcastChannel' in window) {
+      channel = new BroadcastChannel('lexora-offline')
+      channel.onmessage = event => {
+        void readReplica().then(report).catch(() => {})
+        refreshQueries(event.data?.resetLists === true)
+      }
+    }
+    storageReady = true
     const reconnect = () => { notify({offline: !navigator.onLine}); if (navigator.onLine) void syncOffline() }
     window.addEventListener('online', reconnect)
     window.addEventListener('offline', reconnect)
@@ -374,7 +361,7 @@ export async function saveOffline() {
 
 export function syncOffline(forceRefresh = false, retryBlocked = forceRefresh): Promise<void> {
   if (syncing) return syncing
-  if (!navigator.onLine || !status.saved || status.restorePaused) return Promise.resolve()
+  if (!navigator.onLine || !status.saved || status.restorePaused || localStorage.getItem(deferredLogoutKey)) return Promise.resolve()
   if (!forceRefresh && !status.pending && !status.error && !status.offline && !status.refreshPending &&
     status.savedAt && Date.now() - Date.parse(status.savedAt) < 5 * 60_000) return Promise.resolve()
   syncing = withOfflineLock(async () => {
@@ -386,7 +373,8 @@ export function syncOffline(forceRefresh = false, retryBlocked = forceRefresh): 
     notify({busy: true, error: undefined})
     try {
       // Refresh CSRF after a new sign-in; do not sync against an expired session.
-      const session = await networkRequest<{csrf_token: string}>('/auth/session', {signal: AbortSignal.timeout(15_000)})
+      const session = await readCurrentSession(AbortSignal.timeout(15_000))
+      if (!status.saved || !session?.csrf_token) return
       localStorage.setItem(CSRF_TOKEN_STORAGE_KEY, session.csrf_token)
       rememberOfflineAccess()
       while (true) {

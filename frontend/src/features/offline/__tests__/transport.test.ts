@@ -48,6 +48,7 @@ async function setup(online = false) {
   vi.stubGlobal('BroadcastChannel', class { onmessage = null; postMessage() {} })
   vi.spyOn(window, 'setInterval').mockReturnValue(1)
   vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(online)
+  fake.adapter = undefined
   fake.network.mockReset(); fake.read.mockClear(); fake.write.mockClear(); fake.writeMix.mockClear(); fake.writeSync.mockClear(); fake.lock = Promise.resolve()
   fake.replica = {version: 1, words: [], topics: [], changes: [], nextId: -1, savedAt: new Date().toISOString()}
   const {changeItem} = await import('../changes')
@@ -929,6 +930,69 @@ it.each(['remove', 'resume', 'replace', 'logout'])('keeps unverified recall when
   expect(fake.network).not.toHaveBeenCalled()
 })
 
+it('retries on reconnect and focus until the server acknowledges sign-out', async () => {
+  const listeners = vi.spyOn(window, 'addEventListener')
+  const {offline} = await setup(true)
+  const {retryDeferredLogout} = await import('../offlineSession')
+  expect(listeners).toHaveBeenCalledWith('online', retryDeferredLogout)
+  expect(listeners).toHaveBeenCalledWith('focus', retryDeferredLogout)
+  expect(offline.offlineStatus().saved).toBe(true)
+  localStorage.setItem('lexora-offline-logout', '1')
+  fake.network.mockRejectedValueOnce(new TypeError('Offline')).mockResolvedValue({ok: true})
+  retryDeferredLogout()
+  await fake.lock
+  expect(localStorage.getItem('lexora-offline-logout')).toBe('1')
+  retryDeferredLogout()
+  retryDeferredLogout()
+  await fake.lock
+  expect(localStorage.getItem('lexora-offline-logout')).toBeNull()
+  expect(fake.network.mock.calls.map(([path]) => path)).toEqual(['/auth/logout', '/auth/logout'])
+})
+
+it.each([true, false])('checks a delayed bootstrap against the current login (same session: %s)', async same => {
+  const {request} = await setup(true)
+  const {CSRF_TOKEN_STORAGE_KEY} = await import('@/shared/auth/storage')
+  localStorage.removeItem(CSRF_TOKEN_STORAGE_KEY)
+  fake.network.mockResolvedValueOnce({authenticated: true, csrf_token: 'test-a'})
+  const pending = request('/auth/session')
+  localStorage.setItem(CSRF_TOKEN_STORAGE_KEY, same ? 'test-a' : 'test-b')
+  await expect(pending).resolves.toMatchObject({authenticated: same})
+  localStorage.removeItem(CSRF_TOKEN_STORAGE_KEY)
+})
+
+it('honours a queued sign-out even if the saved library cannot open', async () => {
+  fake.read.mockImplementationOnce(() => { throw new Error('Unavailable') })
+    .mockImplementationOnce(() => { throw new Error('Still unavailable') })
+  const {offline, request, refresh} = await setup(true)
+  expect(offline.offlineStatus().error).toMatch(/storage/)
+  localStorage.setItem('lexora-offline-logout', '1')
+  fake.network.mockResolvedValue({ok: true})
+  await expect(request('/auth/session')).resolves.toMatchObject({authenticated: false})
+  expect(fake.network.mock.calls.map(([path]) => path)).toEqual(['/auth/logout'])
+  expect(localStorage.getItem('lexora-offline-logout')).toBeNull()
+  await offline.initializeOffline(refresh)
+  expect(offline.offlineStatus().saved).toBe(true)
+})
+
+it('does not let a late sync session response renew offline access after sign-out', async () => {
+  const {offline, request} = await setup(true)
+  const {CSRF_TOKEN_STORAGE_KEY} = await import('@/shared/auth/storage')
+  const {hasOfflineAccess} = await import('@/shared/auth/offlineAccess')
+  let finish!: () => void
+  fake.network.mockImplementationOnce(() => new Promise(resolve => {
+    finish = () => resolve({csrf_token: 'test-old'})
+  })).mockResolvedValue({ok: true})
+  const sync = offline.syncOffline(true)
+  await waitFor(() => expect(finish).toBeDefined())
+  await request('/auth/logout', {method: 'POST'})
+  localStorage.removeItem(CSRF_TOKEN_STORAGE_KEY)
+  expect(hasOfflineAccess()).toBe(false)
+  finish()
+  await sync
+  expect(hasOfflineAccess()).toBe(false)
+  expect(localStorage.getItem(CSRF_TOKEN_STORAGE_KEY)).toBeNull()
+})
+
 it('finishes a deferred sign-out before starting a new session', async () => {
   const {request} = await setup(true)
   localStorage.setItem('lexora-offline-logout', '1')
@@ -943,6 +1007,7 @@ it('keeps a failed deferred logout for retry without starting a new session', as
   localStorage.setItem('lexora-offline-logout', '1')
   fake.network.mockRejectedValueOnce(new TypeError('Disconnected'))
   await expect(request('/auth/login', {method: 'POST'})).rejects.toThrow('Disconnected')
+  await expect(request('/api/words')).rejects.toMatchObject({status: 401})
   expect(fake.network.mock.calls.map(([path]) => path)).toEqual(['/auth/logout'])
   expect(localStorage.getItem('lexora-offline-logout')).toBe('1')
 })

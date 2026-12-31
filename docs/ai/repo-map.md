@@ -78,7 +78,8 @@ Active frontend feature areas:
 - `frontend/src/features/smart-review/`
 - `frontend/src/features/offline/`
   - `savedMix.ts` builds device queues and restores progress per learning language. Older copies require a match on ID, language, term and creation time.
-  - `offline.ts` coordinates sign-in, deferred sign-out and sync. An unreadable recall store cannot establish that unverified practice history is empty.
+  - `offlineSession.ts` checks session replies and retries deferred sign-out.
+  - `offline.ts` coordinates device storage, request routing and sync. An unreadable recall store cannot establish that unverified practice history is empty.
 - `frontend/src/features/trash/`
 - `frontend/src/features/stats/`
 

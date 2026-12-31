@@ -155,7 +155,10 @@ knowledge ratings use that copy and a durable outbox. Temporary IDs and dependen
 topic links are remapped after acknowledged creates. Web Locks serialize writes
 across tabs; a BroadcastChannel refreshes other tabs. A failed download/write must
 not replace pending edits. Sign-out removes the local copy, with confirmation if
-changes are unsynced; offline sign-out also schedules server logout on reconnection.
+changes are unsynced. Offline sign-out queues server logout. Reconnect, window
+focus, session checks and sign-in retry it under the device lock even if IndexedDB
+cannot open. A failed retry keeps the marker and prevents reusing the old session.
+A delayed session reply must not renew revoked offline access or replace a newer login.
 
 The service worker caches only the built app shell and static assets, never auth
 or API responses. Navigations try the network before the cached shell, preserving
