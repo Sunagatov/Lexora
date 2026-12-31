@@ -8,7 +8,7 @@ const errorTypes = new Set([
   'SyntaxError',
   'URIError',
 ])
-const measurements = new Set(['lcp', 'cls', 'inp', 'ttfb', 'fcp', 'duration_ms', 'status'])
+const measurements = new Set(['lcp', 'cls', 'inp', 'ttfb', 'fcp', 'duration_ms', 'status', 'backgrounded'])
 
 // Rebuild the payload rather than trying to redact arbitrary user-supplied text.
 export const sanitizeTelemetry: BeforeSendHook = (item) => {
@@ -60,16 +60,23 @@ export const sanitizeTelemetry: BeforeSendHook = (item) => {
   return null
 }
 
-type RequestReporter = (status: number, duration: number) => void
+type RequestReporter = (status: number, duration: number, backgrounded: boolean) => void
 
 // Observe outcomes only: never URLs, headers, bodies, response text or cookies.
 export function observeRequests(report: RequestReporter, collector: string): () => void {
   const originalFetch = window.fetch
   const originalSend = XMLHttpRequest.prototype.send
-  const emit = (status: number, start: number) => {
-    if (status === 0 || status >= 400 || performance.now() - start >= 2000) {
+  // A suspended tab can resume several completed fetches at the same instant.
+  // Preserve the elapsed times, but distinguish them from foreground waits.
+  let visibilityChanges = 0
+  const onVisibility = () => { visibilityChanges++ }
+  document.addEventListener('visibilitychange', onVisibility)
+  const begin = () => ({time: performance.now(), hidden: document.hidden, visibilityChanges})
+  const emit = (status: number, start: ReturnType<typeof begin>) => {
+    const duration = performance.now() - start.time
+    if (status === 0 || status >= 400 || duration >= 2000) {
       try {
-        report(status, performance.now() - start)
+        report(status, duration, start.hidden || document.hidden || start.visibilityChanges !== visibilityChanges)
       } catch {
         /* Telemetry cannot affect a request. */
       }
@@ -78,7 +85,7 @@ export function observeRequests(report: RequestReporter, collector: string): () 
   const observedFetch: typeof fetch = async (input, init) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
     if (url === collector) return originalFetch.call(window, input, init)
-    const start = performance.now()
+    const start = begin()
     try {
       const response = await originalFetch.call(window, input, init)
       if (!['opaque', 'opaqueredirect'].includes(response.type)) emit(response.status, start)
@@ -89,7 +96,7 @@ export function observeRequests(report: RequestReporter, collector: string): () 
     }
   }
   const observedSend: typeof originalSend = function (this: XMLHttpRequest, body) {
-    const start = performance.now()
+    const start = begin()
     let aborted = false
     const onAbort = () => {
       aborted = true
@@ -111,6 +118,7 @@ export function observeRequests(report: RequestReporter, collector: string): () 
   window.fetch = observedFetch
   XMLHttpRequest.prototype.send = observedSend
   return () => {
+    document.removeEventListener('visibilitychange', onVisibility)
     if (window.fetch === observedFetch) window.fetch = originalFetch
     if (XMLHttpRequest.prototype.send === observedSend) XMLHttpRequest.prototype.send = originalSend
   }
@@ -146,8 +154,10 @@ export async function startBrowserTelemetry(url: string | undefined, app: string
     })
     if (faro)
       observeRequests(
-        (status, duration) =>
-          faro.api.pushMeasurement({ type: 'http', values: { status, duration_ms: duration } }),
+        (status, duration, backgrounded) =>
+          faro.api.pushMeasurement({
+            type: 'http', values: { status, duration_ms: duration, backgrounded: Number(backgrounded) },
+          }),
         endpoint.href,
       )
   } catch {

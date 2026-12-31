@@ -17,12 +17,12 @@ export function useWordSequence(wordId: number, list?: WordListContext) {
   // a neighbouring page at a boundary, without downloading the whole library.
   const previous = useQuery({
     queryKey: [...queryKeys.wordList, previousQuery],
-    queryFn: () => fetchWordList(previousQuery!), enabled: needPrevious,
+    queryFn: ({signal}) => fetchWordList(previousQuery!, {signal}), enabled: needPrevious,
     refetchOnMount: false, refetchOnWindowFocus: false, refetchOnReconnect: false,
   })
   const next = useQuery({
     queryKey: [...queryKeys.wordList, nextQuery],
-    queryFn: () => fetchWordList(nextQuery!), enabled: needNext,
+    queryFn: ({signal}) => fetchWordList(nextQuery!, {signal}), enabled: needNext,
     refetchOnMount: false, refetchOnWindowFocus: false, refetchOnReconnect: false,
   })
 

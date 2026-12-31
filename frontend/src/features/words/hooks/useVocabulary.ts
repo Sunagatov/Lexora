@@ -17,7 +17,7 @@ export function useVocabulary(favoritesOnly = false) {
     includeSequence: true,
   }
   const wordsQuery = useQuery({
-    queryKey: [...queryKeys.wordList, listParams], queryFn: () => fetchWordList(listParams),
+    queryKey: [...queryKeys.wordList, listParams], queryFn: ({signal}) => fetchWordList(listParams, {signal}),
     placeholderData: keepPreviousData,
     // Keep the current review page stable when returning from a word or another tab.
     // New controls/pages use a new key and fetch the current server ordering.
@@ -32,7 +32,7 @@ export function useVocabulary(favoritesOnly = false) {
     topicIds: listParams.topicIds,
     completeness: listParams.completeness,
   }
-  const summaryQuery = useQuery({queryKey: [...queryKeys.wordSummary, summaryParams], queryFn: () => fetchWordKnowledgeSummary(summaryParams)})
+  const summaryQuery = useQuery({queryKey: [...queryKeys.wordSummary, summaryParams], queryFn: ({signal}) => fetchWordKnowledgeSummary(summaryParams, {signal})})
   const totalPages = Math.max(1, wordsQuery.data?.total_pages ?? lastTotalPages)
   useEffect(() => {
     if (wordsQuery.isSuccess && !wordsQuery.isPlaceholderData) setLastTotalPages(totalPages)

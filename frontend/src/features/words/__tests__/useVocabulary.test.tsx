@@ -41,12 +41,12 @@ beforeEach(() => {
 it('starts with all words, Weak/CEFR sort, and 50 per page', async () => {
   setup()
   await waitFor(() => expect(state().total).toBe(200))
-  expect(fetchWordList).toHaveBeenCalledWith(expect.objectContaining({page: 1, pageSize: 50, sort: 'level-asc', level: undefined, cefr: undefined}))
+  expect(fetchWordList).toHaveBeenCalledWith(expect.objectContaining({page: 1, pageSize: 50, sort: 'level-asc', level: undefined, cefr: undefined}), {signal: expect.any(AbortSignal)})
 })
 
 it.each([[200, 200], [20, 50]])('resolves pageSize=%s to %s', async (requested, expected) => {
   setup(`/?pageSize=${requested}`)
-  await waitFor(() => expect(fetchWordList).toHaveBeenCalledWith(expect.objectContaining({pageSize: expected})))
+  await waitFor(() => expect(fetchWordList).toHaveBeenCalledWith(expect.objectContaining({pageSize: expected}), {signal: expect.any(AbortSignal)}))
 })
 
 it('saves a level and updates progress without dropping or moving the reviewed row', async () => {
@@ -109,7 +109,7 @@ it('preserves page 2 while its response is loading', async () => {
   setup()
   await waitFor(() => expect(state().total).toBe(200))
   fireEvent.click(screen.getByText('Next'))
-  await waitFor(() => expect(fetchWordList).toHaveBeenCalledWith(expect.objectContaining({page: 2})))
+  await waitFor(() => expect(fetchWordList).toHaveBeenCalledWith(expect.objectContaining({page: 2}), {signal: expect.any(AbortSignal)}))
   expect(state().page).toBe(2)
   expect(state().totalPages).toBe(4)
   await act(async () => { resolve(page(2)); await pending })
@@ -123,9 +123,9 @@ it('resets the page when filtering, refreshes filtered progress, and resets to d
   setup('/?page=2&pageSize=100&sort=term-desc')
   await waitFor(() => expect(state().total).toBe(200))
   fireEvent.click(screen.getByText('A1'))
-  await waitFor(() => expect(fetchWordList).toHaveBeenCalledWith(expect.objectContaining({page: 1, cefr: 'A1', pageSize: 100})))
+  await waitFor(() => expect(fetchWordList).toHaveBeenCalledWith(expect.objectContaining({page: 1, cefr: 'A1', pageSize: 100}), {signal: expect.any(AbortSignal)}))
   await waitFor(() => expect(state().strong).toBe(20))
-  expect(fetchWordKnowledgeSummary).toHaveBeenCalledWith(expect.objectContaining({cefr: 'A1', favoritesOnly: false}))
+  expect(fetchWordKnowledgeSummary).toHaveBeenCalledWith(expect.objectContaining({cefr: 'A1', favoritesOnly: false}), {signal: expect.any(AbortSignal)})
   expect(fetchWordKnowledgeSummary).toHaveBeenCalledTimes(2)
   fireEvent.click(screen.getByText('Reset'))
   await waitFor(() => expect(state()).toMatchObject({page: 1, pageSize: 50, sort: 'level-asc', search: '', strong: 50}))
@@ -144,9 +144,9 @@ it('keeps Previous available when the next page fails to load', async () => {
 
 it('returns to page one when changing page size', async () => {
   setup('/?page=3')
-  await waitFor(() => expect(fetchWordList).toHaveBeenCalledWith(expect.objectContaining({page: 3})))
+  await waitFor(() => expect(fetchWordList).toHaveBeenCalledWith(expect.objectContaining({page: 3}), {signal: expect.any(AbortSignal)}))
   fireEvent.click(screen.getByText('100 per page'))
-  await waitFor(() => expect(fetchWordList).toHaveBeenCalledWith(expect.objectContaining({page: 1, pageSize: 100})))
+  await waitFor(() => expect(fetchWordList).toHaveBeenCalledWith(expect.objectContaining({page: 1, pageSize: 100}), {signal: expect.any(AbortSignal)}))
   expect(state().page).toBe(1)
 })
 
@@ -155,4 +155,17 @@ it('invalidates the whole-library summary after word changes', () => {
   const invalidate = vi.spyOn(client, 'invalidateQueries')
   invalidateWordDependencies(client)
   expect(invalidate).toHaveBeenCalledWith({queryKey: queryKeys.wordSummary})
+})
+
+it('cancels both pending reads when filters change, leaving the new requests active', async () => {
+  vi.mocked(fetchWordList).mockImplementation(() => new Promise(() => {}))
+  vi.mocked(fetchWordKnowledgeSummary).mockImplementation(() => new Promise(() => {}))
+  setup()
+  fireEvent.click(screen.getByText('A1'))
+  await waitFor(() => expect(fetchWordList).toHaveBeenCalledTimes(2))
+  for (const read of [fetchWordList, fetchWordKnowledgeSummary]) {
+    const [first, second] = vi.mocked(read).mock.calls
+    expect(first[1]?.signal?.aborted).toBe(true)
+    expect(second[1]?.signal?.aborted).toBe(false)
+  }
 })

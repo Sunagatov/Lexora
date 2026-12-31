@@ -155,11 +155,16 @@ function appendWordFilters(q: URLSearchParams, params: WordListParams) {
   if (params.completeness) q.set('completeness', params.completeness)
 }
 
-export const fetchWordKnowledgeSummary = (params: WordSummaryParams = {}) => {
+function wordReadSignal(signal?: AbortSignal | null) {
+  const deadline = AbortSignal.timeout(20_000)
+  return signal ? AbortSignal.any([signal, deadline]) : deadline
+}
+
+export const fetchWordKnowledgeSummary = (params: WordSummaryParams = {}, init?: RequestInit) => {
   const q = new URLSearchParams()
   appendWordFilters(q, params)
   const qs = q.toString()
-  return request<WordKnowledgeSummary>(`/api/words/summary${qs ? `?${qs}` : ''}`)
+  return request<WordKnowledgeSummary>(`/api/words/summary${qs ? `?${qs}` : ''}`, {signal: wordReadSignal(init?.signal)})
 }
 
 export const fetchWordList = (params: WordListParams = {}, init?: LocalRequestInit): Promise<WordListResponse> => {
@@ -171,7 +176,7 @@ export const fetchWordList = (params: WordListParams = {}, init?: LocalRequestIn
   if (params.thenSort !== undefined) q.set('then_sort', params.thenSort ?? 'none')
   if (params.includeSequence) q.set('include_sequence', 'true')
   const qs = q.toString()
-  return request<WordListResponse>(`/api/words${qs ? `?${qs}` : ''}`, init)
+  return request<WordListResponse>(`/api/words${qs ? `?${qs}` : ''}`, {...init, signal: wordReadSignal(init?.signal)})
 }
 
 export const batchUpdateWords = (payload: {

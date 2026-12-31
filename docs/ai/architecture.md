@@ -89,6 +89,10 @@ Knowledge saves update badges and collection progress while retaining the curren
 page membership/order. Paginated word queries are marked stale without refetching
 for knowledge-only updates, and do not refresh on focus, reconnect, or remount.
 Changing list controls/pages or reloading fetches the current saved ordering.
+Word pages, adjacent pages and summaries cancel obsolete network reads when their
+last observer leaves. Each network read has a 20-second deadline. Browser HTTP
+measurements mark waits that include a hidden tab with `backgrounded=1`.
+Elapsed time includes time the browser may have suspended JavaScript.
 Topic lists and Daily Word Mix keep a rated word in place only for the current
 collection. A different topic or new set reapplies the filters to all its words.
 

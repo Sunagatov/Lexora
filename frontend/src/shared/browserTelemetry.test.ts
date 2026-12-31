@@ -46,14 +46,14 @@ describe('browser telemetry privacy', () => {
       payload: {
         type: 'http',
         timestamp: 'now',
-        values: { status: 503, duration_ms: 50, input: 123, lcp: Infinity },
+        values: { status: 503, duration_ms: 50, backgrounded: 1, input: 123, lcp: Infinity },
         context: { token: 'secret' },
       },
     })
     expect(result?.payload).toEqual({
       type: 'http',
       timestamp: 'now',
-      values: { status: 503, duration_ms: 50 },
+      values: { status: 503, duration_ms: 50, backgrounded: 1 },
     })
     expect(sanitize({ type: 'log', meta: {}, payload: { message: 'private' } })).toBeNull()
   })
@@ -73,7 +73,7 @@ describe('request observation', () => {
     const report = vi.fn()
     cleanup = observeRequests(report, 'https://monitor/collect')
     expect(await window.fetch('/api/private?token=secret')).toBe(response)
-    expect(report).toHaveBeenCalledWith(503, expect.any(Number))
+    expect(report).toHaveBeenCalledWith(503, expect.any(Number), false)
     await window.fetch('https://monitor/collect')
     expect(report).toHaveBeenCalledTimes(1)
   })
@@ -91,6 +91,18 @@ describe('request observation', () => {
     expect(report).toHaveBeenCalledTimes(1)
   })
 
+  it('marks elapsed time spanning a hidden tab without dropping the response', async () => {
+    vi.spyOn(window, 'fetch').mockImplementation(async () => {
+      document.dispatchEvent(new Event('visibilitychange'))
+      return {status: 200} as Response
+    })
+    vi.spyOn(performance, 'now').mockReturnValueOnce(1).mockReturnValue(60_001)
+    const report = vi.fn()
+    cleanup = observeRequests(report, 'https://monitor/collect')
+    expect((await window.fetch('/api')).status).toBe(200)
+    expect(report).toHaveBeenCalledExactlyOnceWith(200, 60_000, true)
+  })
+
   it('observes repeated XHR requests once each without recording their contents', () => {
     vi.spyOn(XMLHttpRequest.prototype, 'send').mockImplementation(function (this: XMLHttpRequest) {
       this.dispatchEvent(new Event('loadend'))
@@ -102,6 +114,6 @@ describe('request observation', () => {
     xhr.send('private')
     xhr.send('private')
     expect(report).toHaveBeenCalledTimes(2)
-    expect(report).toHaveBeenLastCalledWith(500, expect.any(Number))
+    expect(report).toHaveBeenLastCalledWith(500, expect.any(Number), false)
   })
 })
