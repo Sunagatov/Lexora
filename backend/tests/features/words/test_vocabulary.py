@@ -294,3 +294,60 @@ def test_stale_foreign_topic_does_not_satisfy_bulk_membership(db):
     db.commit()
     with pytest.raises(WordRequiresTopicError):
         bulk_update_words(db, [word.id], remove_topic_ids=[topic.id])
+
+
+def test_sequence_page_uses_one_filtered_order_and_hydrates_only_visible_words(db):
+    from sqlalchemy import event
+
+    topic = Topic(name="Test", slug="test")
+    db.add_all([Word(term=term, topics=[topic]) for term in ["boat", "apple", "cat"]])
+    db.add(Word(term="excluded"))
+    db.commit()
+    url = f"/api/words?topic_id={topic.id}&page_size=2&include_sequence=true&sort=term-desc"
+    app = FastAPI()
+    app.include_router(router)
+    app.dependency_overrides[get_db] = lambda: db
+    queries = []
+
+    @event.listens_for(db.get_bind(), "before_cursor_execute")
+    def collect(conn, cursor, statement, parameters, context, executemany):
+        queries.append(statement.lower())
+
+    with TestClient(app) as client:
+        data = client.get(url).json()
+        assert data["total"] == 3
+        assert [w["term"] for w in data["words"]] == ["cat", "boat"]
+        assert [w["id"] for w in data["words"]] == data["ordered_ids"][:2]
+        assert sum("with recursive" in q for q in queries) == 1
+        assert sum("order by lower(words.term)" in q for q in queries) == 1
+        beyond = client.get(url + "&page=3").json()
+        assert beyond["total"] == 3 and beyond["words"] == []
+        assert beyond["ordered_ids"] == data["ordered_ids"]
+
+
+def test_rating_reads_examples_once_and_trash_never_loads_them(db):
+    from sqlalchemy import event
+
+    word = Word(term="patient", example_items=[WordExample(position=0, value="Patient")])
+    db.add(word)
+    db.commit()
+    url = f"/api/words/{word.id}"
+    db.expunge_all()
+    app = FastAPI()
+    app.include_router(router)
+    app.dependency_overrides[get_db] = lambda: db
+    queries = []
+
+    @event.listens_for(db.get_bind(), "before_cursor_execute")
+    def collect(conn, cursor, statement, parameters, context, executemany):
+        if "from word_examples" in statement.lower():
+            queries.append(statement)
+
+    with TestClient(app) as client:
+        response = client.put(url, json={"knowledge_level": 4})
+        assert response.status_code == 200 and response.json()["knowledge_level"] == 4
+        assert len(queries) == 1
+        db.expunge_all()
+        queries.clear()
+        assert client.delete(url).status_code == 204
+        assert not queries

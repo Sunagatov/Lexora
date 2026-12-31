@@ -61,3 +61,27 @@ def test_subtrees_terminate_at_cycles_and_exclude_other_languages() -> None:
         assert result.topic_counts == {parent.id: 1, child.id: 1}
         with pytest.raises(InvalidTopicParentError, match="circular"):
             assert_topic_parent_valid(db, child.id)
+
+
+def test_sidebar_preserves_empty_topics_and_omits_parked_progress(concurrency_engine):
+    from datetime import UTC, datetime
+
+    from sqlalchemy.orm import Session
+
+    with Session(concurrency_engine) as db:
+        parent = Topic(name="Parent", slug="parent")
+        child = Topic(name="Child", slug="child", parent_topic=parent)
+        empty = Topic(name="Empty", slug="empty")
+        removed = Topic(name="Deleted", slug="gone", deleted_at=datetime.now(UTC))
+        db.add_all([
+            Word(term="both", knowledge_level=3, topics=[parent, child]),
+            Word(term="parked", knowledge_level=5, topics=[child]),
+            Word(term="trashed", knowledge_level=4, topics=[empty], deleted_at=datetime.now(UTC)),
+            Word(term="foreign", language="es", topics=[empty]),
+            Word(term="hidden", topics=[removed]),
+        ])
+        db.flush()
+        result = topic_service.compute_topic_sidebar_stats(db)
+        assert result.total_words == 3
+        assert result.topic_counts == {parent.id: 2, child.id: 2, empty.id: 0}
+        assert result.topic_progress == {parent.id: 67, child.id: 67}

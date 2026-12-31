@@ -40,7 +40,7 @@ def test_create_word_route_maps_missing_topics_to_400(monkeypatch) -> None:
 
 
 def test_update_word_route_maps_duplicate_word_to_409(monkeypatch) -> None:
-    monkeypatch.setattr(words_router, "get_word_by_id", lambda db_arg, word_id: SimpleNamespace(id=word_id))
+    monkeypatch.setattr(words_router, "get_word_by_id", lambda db_arg, word_id, *, for_write: SimpleNamespace(id=word_id))
     monkeypatch.setattr(words_router, "assert_topics_exist", lambda db_arg, topic_ids: None)
 
     def fake_update_word(db_arg, word, payload):
@@ -58,7 +58,7 @@ def test_update_word_route_maps_duplicate_word_to_409(monkeypatch) -> None:
 
 
 def test_delete_word_route_raises_404_when_missing(monkeypatch) -> None:
-    monkeypatch.setattr(words_router, "get_word_by_id", lambda db, word_id: None)
+    monkeypatch.setattr(words_router, "get_word_by_id", lambda db, word_id, *, for_write: None)
 
     with pytest.raises(HTTPException) as exc_info:
         words_router.delete_word_route(1, db=object())

@@ -26,6 +26,7 @@ from app.features.words.repository import (
     get_ordered_word_ids,
     get_word_by_id,
     get_word_knowledge_summary,
+    get_word_page_by_ids,
     soft_delete_word,
     update_word,
 )
@@ -73,7 +74,14 @@ def list_words(
     filters = {"topic_id": topic_id, "search": search, "pos": pos, "cefr": cefr,
         "level": level, "completeness": completeness, "levels": levels, "positions": positions,
         "cefr_levels": cefr_levels, "topic_ids": topic_ids, "favorites_only": favorites_only}
-    words, total = get_all_words(db, page=page, page_size=page_size, sort=sort, then_sort=then_sort, **filters)
+    ordered_ids = None
+    if include_sequence:
+        ordered_ids = get_ordered_word_ids(db, sort=sort, then_sort=then_sort, **filters)
+        total = len(ordered_ids)
+        offset = (page - 1) * page_size
+        words = get_word_page_by_ids(db, ordered_ids[offset:offset + page_size])
+    else:
+        words, total = get_all_words(db, page=page, page_size=page_size, sort=sort, then_sort=then_sort, **filters)
     total_pages = (total + page_size - 1) // page_size if total > 0 else 0
     return WordListResponse(
         words=[WordResponse.from_word(w) for w in words],
@@ -81,7 +89,7 @@ def list_words(
         page=page,
         page_size=page_size,
         total_pages=total_pages,
-        ordered_ids=get_ordered_word_ids(db, sort=sort, then_sort=then_sort, **filters) if include_sequence else None,
+        ordered_ids=ordered_ids,
     )
 
 
@@ -223,7 +231,7 @@ def create_word_route(payload: WordCreate, db: Database) -> WordResponse:
 
 @router.put("/{word_id}", response_model=WordResponse)
 def update_word_route(word_id: int, payload: WordUpdate, db: Database) -> WordResponse:
-    word = get_word_by_id(db, word_id)
+    word = get_word_by_id(db, word_id, for_write=True)
     if word is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Word not found")
     try:
@@ -240,7 +248,7 @@ def update_word_route(word_id: int, payload: WordUpdate, db: Database) -> WordRe
 
 @router.delete("/{word_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_word_route(word_id: int, db: Database) -> None:
-    word = get_word_by_id(db, word_id)
+    word = get_word_by_id(db, word_id, for_write=True)
     if word is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Word not found")
     soft_delete_word(db, word)

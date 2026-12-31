@@ -8,7 +8,10 @@ This is a concise route summary based on inspected routers. Inspect router and s
 - `/health` is process liveness. `/health/ready` checks the vocabulary table with
   a separate read-only connection, a three-second connection timeout and a
   two-second statement timeout. Unavailable storage/schema returns HTTP 503 with
-  a fixed status and no database details.
+  a fixed status and no database details. Database failures after session
+  verification use a generic database error instead of blaming sign-in.
+  Diagnostics include the exception type and a validated SQLSTATE when present.
+  Never log driver messages, SQL or parameters for these failures.
 - `GET /auth/session` validates the registered session and returns its CSRF token.
 - `POST /auth/logout` revokes the current cookie, then clears it. An existing
   cookie requires CSRF or a trusted browser Origin (also used by deferred logout).
@@ -264,7 +267,9 @@ after successful online verification and ends when a session rejection is observ
 ## Topics
 
 - `GET /api/topics` — list topics.
-- `GET /api/topics/sidebar-stats` — topic sidebar stats.
+- `GET /api/topics/sidebar-stats` — counts each word once per ancestor within
+  the current language. The database groups memberships before returning totals.
+  Empty topics have count zero. Only levels 1, 3 and 4 contribute to progress.
 - `GET /api/topics/audit` — topic refinement/audit summary.
 - `GET /api/topics/{topic_id}` — get one topic.
 - `POST /api/topics` — create topic.
@@ -330,7 +335,8 @@ values or sorting choices return `422`.
 Word-list pagination defaults to 50 entries and accepts `page_size` from 1 to 200.
 The website offers 50, 100 and 200 entries per page on mobile and desktop.
 `include_sequence=true` additionally returns `ordered_ids`: a lightweight snapshot
-of every matching Word ID in the same sort order. Main/bulk list navigation keeps
+of every matching Word ID in the same sort order. The total and displayed page
+use that one sequence. Loading details rechecks language and Trash status. Main/bulk list navigation keeps
 this snapshot across rating changes, so Prev/Next cannot skip unseen words when
 live filter membership or sorting changes. Full word content stays paginated.
 Saved offline lists provide the same optional field from their local copy.

@@ -55,10 +55,11 @@ __all__ = [
     "get_word_by_id",
     "get_word_by_id_including_deleted",
     "get_word_knowledge_summary",
+    "get_word_page_by_ids",
     "hard_delete_deleted_words",
     "hard_delete_word",
     "hard_delete_words_by_ids",
-    "list_active_word_topic_levels",
+    "list_topic_progress",
     "restore_word",
     "soft_delete_word",
     "update_word",
@@ -103,6 +104,16 @@ def get_ordered_word_ids(db: Session, *, sort: str = "term-asc", then_sort: str 
     return list(db.scalars(stmt.with_only_columns(Word.id)).all())
 
 
+def get_word_page_by_ids(db: Session, ids: list[int]) -> list[Word]:
+    """Hydrate just the displayed slice in the order of the navigation snapshot."""
+    if not ids:
+        return []
+    stmt = active_words_stmt().where(Word.language == learning_language(db), Word.id.in_(ids))
+    by_id = {word.id: word for word in db.scalars(with_word_details(stmt, join_scalars=True))}
+    # Another device can move a word to Trash after the sequence was read.
+    return [by_id[word_id] for word_id in ids if word_id in by_id]
+
+
 def _filtered_word_stmt(
     db: Session,
     topic_id: int | None = None,
@@ -141,8 +152,11 @@ def _filtered_word_stmt(
     return stmt
 
 
-def get_word_by_id(db: Session, word_id: int) -> Word | None:
-    return db.scalar(with_word_details(select(Word).where(Word.id == word_id, Word.language == learning_language(db)).where(Word.deleted_at.is_(None))))
+def get_word_by_id(db: Session, word_id: int, *, for_write: bool = False) -> Word | None:
+    stmt = active_words_stmt().where(Word.id == word_id, Word.language == learning_language(db))
+    # Writers reload under the identity lock. Preloading child collections here
+    # would fetch them again when serializing the post-lock response.
+    return db.scalar(stmt if for_write else with_word_details(stmt, join_scalars=True))
 
 
 def get_word_by_id_including_deleted(db: Session, word_id: int) -> Word | None:
@@ -189,20 +203,40 @@ def get_word_knowledge_summary(db: Session, *, favorites_only: bool = False, **f
     return {int(level or 0): int(count) for level, count in rows}
 
 
-def list_active_word_topic_levels(db: Session) -> list[tuple[int, int | None, int]]:
-    rows = db.execute(
-        select(Word.id, Word.knowledge_level, word_topics.c.topic_id)
-        .join(word_topics, word_topics.c.word_id == Word.id)
-        .join(Topic, Topic.id == word_topics.c.topic_id)
-        .where(Word.deleted_at.is_(None))
-        .where(Topic.deleted_at.is_(None))
-        .where(Word.language == learning_language(db), Topic.language == learning_language(db))
-        .order_by(Word.id.asc(), word_topics.c.topic_id.asc())
-    ).all()
-    return [
-        (int(word_id), int(level) if level is not None else None, int(topic_id))
-        for word_id, level, topic_id in rows
-    ]
+def list_topic_progress(db: Session) -> list[tuple[int, int, int, int]]:
+    """Return one aggregate per topic, including topics with no active words."""
+    language = learning_language(db)
+    visible = (Topic.deleted_at.is_(None), Topic.language == language)
+    tree = select(Topic.id.label("topic"), Topic.id.label("ancestor")).where(*visible).cte(
+        "topic_ancestors", recursive=True
+    )
+    # UNION terminates legacy cycles. A word linked to siblings counts once at their parent.
+    tree = tree.union(
+        select(Topic.id, tree.c.ancestor).join(tree, Topic.parent_topic_id == tree.c.topic).where(*visible)
+    )
+    members = (
+        select(tree.c.ancestor, Word.id, Word.knowledge_level)
+        .select_from(tree)
+        .join(word_topics, tree.c.topic == word_topics.c.topic_id)
+        .join(Word, Word.id == word_topics.c.word_id)
+        .where(Word.deleted_at.is_(None), Word.language == language)
+        .distinct()
+        .subquery()
+    )
+    level = members.c.knowledge_level
+    rated = level.in_((1, 3, 4))
+    stmt = (
+        select(
+            Topic.id,
+            func.count(members.c.id),
+            func.coalesce(func.sum(level - 1).filter(rated), 0),
+            func.count().filter(rated),
+        )
+        .outerjoin(members, members.c.ancestor == Topic.id)
+        .where(*visible)
+        .group_by(Topic.id)
+    )
+    return [tuple(row) for row in db.execute(stmt)]
 
 
 def create_word(db: Session, payload: WordCreate, *, commit: bool = True) -> Word:
