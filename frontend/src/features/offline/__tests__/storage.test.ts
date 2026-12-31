@@ -15,3 +15,25 @@ it('aborts queued writes when the next IndexedDB request throws synchronously', 
     vi.unstubAllGlobals()
   }
 })
+
+it('counts only active words from the matching library in device mix statistics', async () => {
+  vi.resetModules()
+  const storage = await import('../storage')
+  const put = vi.fn()
+  const tx = {objectStore: () => ({put}), oncomplete: () => {}}
+  const request = {result: {transaction: () => tx}, onsuccess: () => {}}
+  vi.stubGlobal('indexedDB', {open: () => request})
+  try {
+    const words = [{id: 1, language: 'en', is_active: true}, {id: 2, language: 'en', is_active: false},
+      {id: 3, language: 'es', is_active: true}, {id: 4, language: 'en', is_active: true, deleted_at: '2026-11-01'}]
+    const items = words.map(word => ({word_id: word.id, is_completed: word.id !== 1}))
+    const save = storage.writeMixState({words, mixes: {en: {items}, es: {items}}} as unknown as import('../types').Replica)
+    request.onsuccess()
+    await vi.waitFor(() => expect(put).toHaveBeenCalledTimes(2))
+    tx.oncomplete()
+    await save
+    expect(put).toHaveBeenCalledWith({en: {total: 1, completed: 0}, es: {total: 1, completed: 1}}, 'mix-progress')
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})

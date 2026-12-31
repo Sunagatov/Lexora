@@ -243,3 +243,25 @@ it('keeps stale cross-library links out of topic changes and their sync payload'
   expect(foreign.deleted_at).toBeTruthy()
   expect(replica.words[0].deleted_at).toBeNull()
 })
+
+it('keeps a hidden card’s completion if another card is rated before the first is restored', async () => {
+  const {resolveSavedMix} = await import('../savedMix')
+  const replica = setup()
+  changeItem(replica, 'word', 'create', -1, {term: 'calm', topic_ids: [-1], knowledge_level: 1})
+  const [first, second] = resolveSavedMix(replica, false).mix.items
+  resolveSavedMix(replica, false, first.id)
+  changeItem(replica, 'word', 'delete', first.word_id)
+  expect(resolveSavedMix(replica, false, second.id).mix).toMatchObject({total_count: 1, completed_count: 1})
+  changeItem(replica, 'word', 'restore', first.word_id)
+  expect(resolveSavedMix(replica, false).mix).toMatchObject({total_count: 2, completed_count: 2})
+})
+
+it('does not let a stale foreign queue entry put this library’s word on cooldown', async () => {
+  const {resolveSavedMix} = await import('../savedMix')
+  const replica = setup()
+  const {mix} = resolveSavedMix(replica, false)
+  replica.mixes = {es: {...mix, completed_count: 1, items: [
+    {...mix.items[0], is_completed: true, completed_at: new Date().toISOString()},
+  ]}}
+  expect(resolveSavedMix(replica, true).mix.items).toHaveLength(1)
+})

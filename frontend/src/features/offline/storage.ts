@@ -75,9 +75,12 @@ async function updateData(write: (store: IDBObjectStore) => void): Promise<void>
 function mixProgress(replica: Replica): MixProgressByLanguage {
   const mixes = {...(replica.mix ? {en: replica.mix} : {}), ...replica.mixes}
   if (!Object.keys(mixes).length) return {}
-  const activeIds = new Set(replica.words.filter(word => !word.deleted_at).map(word => word.id))
+  const active = new Map<number, string>()
+  for (const word of replica.words) {
+    if (word.is_active && !word.deleted_at) active.set(word.id, word.language ?? 'en')
+  }
   return Object.fromEntries(Object.entries(mixes).map(([language, mix]) => {
-    const items = mix.items.filter(item => activeIds.has(item.word_id))
+    const items = mix.items.filter(item => active.get(item.word_id) === language)
     return [language, {completed: items.filter(item => item.is_completed).length, total: items.length}]
   }))
 }

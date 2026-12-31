@@ -6,16 +6,18 @@ import type {StudyQueue} from '@/features/smart-review/types/studyQueueTypes'
 import {activeTopicIds, inLanguage, visibleWord} from './collections'
 import type {Replica} from './types'
 
-function newMix(replica: Replica): StudyQueue {
-  replica.mixReviewedAt ??= {}
-  for (const mix of [...Object.values(replica.mixes ?? {}), ...(replica.mix ? [replica.mix] : [])]) {
-    for (const item of mix.items) {
-      if (item.is_completed && item.completed_at && (!replica.mixReviewedAt[item.word_id] || item.completed_at > replica.mixReviewedAt[item.word_id])) {
-        replica.mixReviewedAt[item.word_id] = item.completed_at
-      }
+function newMix(replica: Replica, previous?: StudyQueue): StudyQueue {
+  const library = replica.words.filter(inLanguage)
+  const reviewedAt = replica.mixReviewedAt ??= {}
+  if (previous) {
+    const ids = new Set(library.map(word => word.id))
+    for (const item of previous.items) {
+      if (!item.is_completed || !item.completed_at || !ids.has(item.word_id)) continue
+      const last = reviewedAt[item.word_id]
+      if (!last || Date.parse(item.completed_at) > Date.parse(last)) reviewedAt[item.word_id] = item.completed_at
     }
   }
-  const words = selectWordMix(replica.words.filter(inLanguage), preferencesSnapshot().values.word_mix, replica.mixReviewedAt)
+  const words = selectWordMix(library, preferencesSnapshot().values.word_mix, reviewedAt)
   const topicIds = activeTopicIds(replica)
   const now = new Date().toISOString()
   return {id: replica.nextId--, generated_at: now, expires_at: new Date(Date.now() + 86_400_000).toISOString(), is_active: true, total_count: words.length, completed_count: 0,
@@ -40,22 +42,27 @@ export function resolveSavedMix(replica: Replica, refresh: boolean, completionId
   const mixes = replica.mixes ??= replica.mix ? {en: replica.mix} : {}
   const current = mixes[language]
   const usable = current?.is_active && Date.parse(current.expires_at) > Date.now()
-  if (completionId !== undefined && !usable) throw new ApiError(404, 'Queue not found or inactive')
-
-  const mix = usable && !refresh ? readMix(replica, current) : newMix(replica)
-  let changed = mix.id !== current?.id
-  if (completionId !== undefined) {
-    const item = mix.items.find(item => item.id === completionId)
-    if (!item) throw new ApiError(404, 'Practice item not found')
-    if (!item.is_completed) {
-      mix.completed_count++
-      item.is_completed = true
-      item.completed_at = new Date().toISOString()
-      changed = true
-    }
+  if (!usable || refresh) {
+    if (completionId !== undefined) throw new ApiError(404, 'Queue not found or inactive')
+    const mix = newMix(replica, current)
+    mixes[language] = mix
+    return {mix, changed: true}
   }
-  if (changed) mixes[language] = mix
-  return {mix, changed}
+
+  const mix = readMix(replica, current)
+  if (completionId === undefined) return {mix, changed: false}
+  const item = mix.items.find(item => item.id === completionId)
+  if (!item) throw new ApiError(404, 'Practice item not found')
+  if (item.is_completed) return {mix, changed: false}
+
+  // Keep temporarily hidden cards and their history in the stored queue.
+  // Only the response and the progress display use the visible subset.
+  const completed = {...item, is_completed: true, completed_at: new Date().toISOString()}
+  for (const queue of [current, mix]) {
+    queue.items = queue.items.map(entry => entry.id === completionId ? completed : entry)
+    queue.completed_count++
+  }
+  return {mix, changed: true}
 }
 
 // Older backups have no catalogue identity. Keep progress only for verified
